@@ -1,77 +1,106 @@
-import { esc, layout, nl2br } from "./layout";
+import { esc, layout } from "./layout";
+import { formatCount, timeAgo } from "./format";
+import { icon } from "./icons";
 import type { Stats } from "../../features/stats";
 
+const GENRES_SHOWN = 10;
+
 export function statsView(stats: Stats): string {
-  const overallPct = stats.totalAlbums > 0
-    ? Math.round((stats.totalListened / stats.totalAlbums) * 100)
-    : 0;
+  const overallPct = stats.totalAlbums > 0 ? Math.round((stats.totalListened / stats.totalAlbums) * 100) : 0;
+
+  if (stats.totalCharts === 0) {
+    return layout({
+      title: "Stats",
+      active: "stats",
+      body: `<header class="page-head"><h1>Stats</h1></header>
+        <div class="empty-state">
+          ${icon("disc")}
+          <p class="muted">Stats appear once you've imported a chart and listened to a few albums.</p>
+          <a class="btn btn-primary" href="/charts/new">${icon("upload")} Upload a chart</a>
+        </div>`,
+    });
+  }
+
+  const topGenreCount = stats.topGenres[0]?.count ?? 1;
+  const genres = stats.topGenres.slice(0, GENRES_SHOWN);
+  const hiddenGenres = stats.topGenres.length - genres.length;
 
   return layout({
     title: "Stats",
+    active: "stats",
     body: `
-      <h1>Stats</h1>
+      <header class="page-head"><h1>Stats</h1></header>
 
-      <div class="stat-grid">
-        <div class="stat-card"><div class="value">${stats.totalCharts}</div><div class="label">Charts</div></div>
-        <div class="stat-card"><div class="value">${stats.totalAlbums}</div><div class="label">Albums tracked</div></div>
-        <div class="stat-card"><div class="value">${stats.totalListened}</div><div class="label">Listened</div></div>
-        <div class="stat-card"><div class="value">${stats.totalStarred}</div><div class="label">Starred</div></div>
-        <div class="stat-card"><div class="value">${overallPct}%</div><div class="label">Completion</div></div>
+      <div class="kpis">
+        <div class="kpi">
+          <div class="value">${formatCount(stats.totalListened)} <small>/ ${formatCount(stats.totalAlbums)}</small></div>
+          <div class="label">Albums listened</div>
+          <div class="bar"><span style="width:${overallPct}%"></span></div>
+        </div>
+        <div class="kpi"><div class="value">${overallPct}%</div><div class="label">Overall completion</div></div>
+        <div class="kpi"><div class="value">${formatCount(stats.listenedLast30)}</div><div class="label">Listened, last 30 days</div></div>
+        <a class="kpi" href="/starred"><div class="value">${formatCount(stats.totalStarred)}</div><div class="label">Starred ${icon("arrowRight")}</div></a>
+        <a class="kpi" href="/"><div class="value">${formatCount(stats.totalCharts)}</div><div class="label">Charts ${icon("arrowRight")}</div></a>
       </div>
 
-      <h2>By decade</h2>
-      ${stats.byDecade.length === 0
-        ? `<p class="meta">No albums with release years yet.</p>`
-        : `<table>
-            <thead><tr><th>Decade</th><th>Listened</th><th></th><th class="num">%</th></tr></thead>
-            <tbody>
-              ${stats.byDecade
-                .map(
-                  (d) => `<tr>
-                    <td>${d.decade}s</td>
-                    <td class="num">${d.listened} / ${d.total}</td>
-                    <td><div class="progress progress-listened"><div style="width:${d.percent}%"></div></div></td>
-                    <td class="num">${d.percent}</td>
-                  </tr>`,
-                )
-                .join("")}
-            </tbody>
-          </table>`}
+      <div class="panels">
+        <section class="panel">
+          <h2>By decade <small>listened / total</small></h2>
+          ${stats.byDecade.length === 0
+            ? `<p class="muted">No albums with release years yet.</p>`
+            : `<ul class="bar-list">
+                ${stats.byDecade
+                  .map(
+                    (d) => `<li>
+                      <span class="label">${d.decade}s</span>
+                      <div class="bar" role="img" aria-label="${d.percent}% listened"><span style="width:${d.percent}%"></span></div>
+                      <span class="value">${d.listened} / ${d.total}</span>
+                    </li>`,
+                  )
+                  .join("")}
+              </ul>`}
+        </section>
 
-      <h2>Top genres <span class="meta">— of listened albums</span></h2>
-      ${stats.topGenres.length === 0
-        ? `<p class="meta">Nothing listened yet — check off an album to populate genres.</p>`
-        : (() => {
-            const visible = stats.topGenres.slice(0, 10);
-            const hidden = stats.topGenres.length - visible.length;
-            return `<table>
-              <thead><tr><th>Genre</th><th class="num">Albums</th></tr></thead>
-              <tbody>
-                ${visible.map((g) => `<tr><td>${esc(g.genre)}</td><td class="num">${g.count}</td></tr>`).join("")}
-                ${hidden > 0 ? `<tr><td class="meta">…and ${hidden} more</td><td></td></tr>` : ""}
-              </tbody>
-            </table>`;
-          })()}
+        <section class="panel">
+          <h2>Top genres <small>of listened albums</small></h2>
+          ${genres.length === 0
+            ? `<p class="muted">Tick off an album to see your genres here.</p>`
+            : `<ul class="bar-list">
+                ${genres
+                  .map(
+                    (g) => `<li>
+                      <span class="label" title="${esc(g.genre)}">${esc(g.genre)}</span>
+                      <div class="bar bar-accent" aria-hidden="true"><span style="width:${Math.round((g.count / topGenreCount) * 100)}%"></span></div>
+                      <span class="value">${g.count}</span>
+                    </li>`,
+                  )
+                  .join("")}
+              </ul>
+              ${hiddenGenres > 0 ? `<p class="subtle" style="margin:0.9rem 0 0;font-size:0.85rem">and ${hiddenGenres} more</p>` : ""}`}
+        </section>
+      </div>
 
-      <h2>Recently listened</h2>
-      ${stats.recentAlbums.length === 0
-        ? `<p class="meta">Nothing listened yet — check off an album on a chart.</p>`
-        : `<table>
-            <thead><tr><th>Artist</th><th>Title</th><th class="year">Year</th><th>Chart</th><th class="meta">When</th></tr></thead>
-            <tbody>
+      <section class="panel">
+        <h2>Recently listened</h2>
+        ${stats.recentAlbums.length === 0
+          ? `<p class="muted">Nothing yet. Open a chart and tick off the first album you listen to.</p>`
+          : `<ul class="recent">
               ${stats.recentAlbums
                 .map(
-                  (a) => `<tr>
-                    <td>${esc(a.artist)}</td>
-                    <td class="title">${nl2br(a.title)}</td>
-                    <td class="year">${a.release_year ?? "—"}</td>
-                    <td><a href="/charts/${a.chart_id}">${esc(a.chart_title)}</a></td>
-                    <td class="meta">${esc(a.listened_at ?? "")}</td>
-                  </tr>`,
+                  (a) => `<li>
+                    ${a.image_url
+                      ? `<img class="cover" src="/cover?u=${encodeURIComponent(a.image_url)}" loading="lazy" alt="">`
+                      : `<div class="cover cover-placeholder">${icon("disc")}</div>`}
+                    <div style="min-width:0">
+                      <div class="album-title">${esc(a.title)}</div>
+                      <div class="album-sub">${esc(a.artist)}${a.release_year ? `<span class="sep">·</span>${a.release_year}` : ""}<span class="sep">·</span><a href="/charts/${a.chart_id}#album-${a.id}">${esc(a.chart_title)}</a></div>
+                    </div>
+                    <span class="when">${timeAgo(a.listened_at)}</span>
+                  </li>`,
                 )
                 .join("")}
-            </tbody>
-          </table>`}
+            </ul>`}
+      </section>
     `,
   });
 }

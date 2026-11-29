@@ -9,6 +9,8 @@ export interface Stats {
   totalAlbums: number;
   totalListened: number;
   totalStarred: number;
+  /** Albums checked off in the last 30 days. */
+  listenedLast30: number;
   topGenres: Array<{ genre: string; count: number }>;
   byDecade: Array<{ decade: number; total: number; listened: number; percent: number }>;
   recentAlbums: Array<Album & { chart_title: string }>;
@@ -34,6 +36,16 @@ export function getStats(): Stats {
   const totalAlbums = Number(totals?.albums ?? 0);
   const totalListened = Number(totals?.listened ?? 0);
   const totalStarred = Number(totals?.starred ?? 0);
+
+  // listened_at is an ISO string written by toggleListened, so a string
+  // comparison against an ISO cutoff is a correct date comparison.
+  const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const recent = db
+    .query<{ n: number }, [string]>(
+      "SELECT COUNT(*) AS n FROM albums WHERE listened = 1 AND listened_at >= ?",
+    )
+    .get(cutoff);
+  const listenedLast30 = Number(recent?.n ?? 0);
 
   // Genre split is post-query because genres is a comma-separated string.
   // Scoped to listened albums so the stats reflect what the user has actually
@@ -87,5 +99,5 @@ export function getStats(): Stats {
     )
     .all();
 
-  return { totalCharts, totalAlbums, totalListened, totalStarred, topGenres, byDecade, recentAlbums };
+  return { totalCharts, totalAlbums, totalListened, totalStarred, listenedLast30, topGenres, byDecade, recentAlbums };
 }

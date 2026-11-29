@@ -3,6 +3,7 @@
 
 export type { Chart, Album, AlbumRow, ChartProgress } from "./schema";
 export { parseRymCsv, parseCount } from "./parser";
+export { deriveChartTitle, titleFromFilename, titleFromUrl } from "./title";
 export {
   getDb,
   closeDb,
@@ -17,9 +18,11 @@ export {
   toggleStarred,
   listStarred,
   chartProgress,
+  chartPreview,
   type CreateChartOpts,
   type UpdateChartOpts,
   type AddAlbumsResult,
   type DbOptions,
   type StarredAlbum,
+  type ChartPreview,
 } from "./db";

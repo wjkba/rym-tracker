@@ -48,5 +48,6 @@ export interface AlbumRow {
 export interface ChartProgress {
   total: number;
   listened: number;
+  starred: number;
   percent: number;
 }

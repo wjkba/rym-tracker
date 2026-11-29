@@ -297,17 +297,37 @@ export function chartProgress(chartId: number): ChartProgress {
   const db = getDb();
   const row = db
     .query<
-      { total: number | bigint; listened: number | bigint | null },
+      { total: number | bigint; listened: number | bigint | null; starred: number | bigint | null },
       [number]
     >(
       `SELECT
          COUNT(*) AS total,
-         SUM(CASE WHEN listened = 1 THEN 1 ELSE 0 END) AS listened
+         SUM(CASE WHEN listened = 1 THEN 1 ELSE 0 END) AS listened,
+         SUM(CASE WHEN starred = 1 THEN 1 ELSE 0 END) AS starred
        FROM albums WHERE chart_id = ?`,
     )
     .get(chartId);
   const total = Number(row?.total ?? 0);
   const listened = Number(row?.listened ?? 0);
+  const starred = Number(row?.starred ?? 0);
   const percent = total > 0 ? Math.round((listened / total) * 100) : 0;
-  return { total, listened, percent };
+  return { total, listened, starred, percent };
+}
+
+export interface ChartPreview {
+  /** Up to four cover URLs from the top of the chart, for the card mosaic. */
+  covers: string[];
+}
+
+export function chartPreview(chartId: number): ChartPreview {
+  const db = getDb();
+  const covers = db
+    .query<{ image_url: string }, [number]>(
+      `SELECT image_url FROM albums
+       WHERE chart_id = ? AND image_url IS NOT NULL AND image_url != ''
+       ORDER BY rank ASC LIMIT 4`,
+    )
+    .all(chartId)
+    .map((r) => r.image_url);
+  return { covers };
 }

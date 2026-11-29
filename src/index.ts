@@ -7,12 +7,15 @@
 // like a server config; combined with the explicit Bun.serve() below that
 // would bind port 7331 twice. We control startup explicitly.
 
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { getCookie } from "hono/cookie";
 import {
   addAlbums,
+  chartPreview,
   chartProgress,
   createChart,
   deleteChart,
+  deriveChartTitle,
   getChart,
   listAlbums,
   listCharts,
@@ -21,19 +24,25 @@ import {
   toggleListened,
   toggleStarred,
   updateChart,
+  type Album,
   type AlbumRow,
-  type Chart,
-  type ChartProgress,
 } from "./features/charts";
 import { getStats } from "./features/stats";
 import {
-  albumRow,
+  SHOW_FILTERS,
+  SORTS,
+  albumItem,
   chartDetail,
   chartEditForm,
   chartsList,
+  errorPage,
+  filterCountsOob,
+  progressCard,
   starredView,
   statsView,
   uploadForm,
+  type ShowFilter,
+  type SortKey,
 } from "./shared/views";
 
 const app = new Hono();
@@ -45,140 +54,155 @@ app.get("/healthz", (c) => c.text("ok"));
 // --- charts list ---
 
 app.get("/", (c) => {
-  const charts = listCharts().map(
-    (chart): Chart & ChartProgress => {
-      const p = chartProgress(chart.id);
-      return { ...chart, ...p };
-    },
-  );
+  const charts = listCharts().map((chart) => ({
+    ...chart,
+    ...chartProgress(chart.id),
+    ...chartPreview(chart.id),
+  }));
   return c.html(chartsList(charts));
 });
 
 // --- upload ---
 
-app.get("/charts/new", (c) => c.html(uploadForm()));
+app.get("/charts/new", (c) => c.html(uploadForm({ hasCharts: listCharts().length > 0 })));
 
 app.post("/charts", async (c) => {
   let body: Record<string, unknown>;
   try {
     body = (await c.req.parseBody()) as Record<string, unknown>;
   } catch (err) {
-    return c.text(`Could not parse multipart body: ${(err as Error).message}`, 400);
+    return c.html(uploadForm({ error: `Could not read the upload (${(err as Error).message}).` }), 400);
   }
 
   const file = body["file"];
-  const titleRaw = body["title"];
-  const urlRaw = body["source_url"];
+  const title = field(body["title"]);
+  const sourceUrl = field(body["source_url"]) || null;
+  // Re-render the form with what the user typed, so an error isn't a dead end.
+  const fail = (error: string) =>
+    c.html(uploadForm({ error, title, sourceUrl: sourceUrl ?? "", hasCharts: true }), 422);
 
-  if (!(file instanceof File)) {
-    return c.text("A CSV file is required.", 400);
+  if (!(file instanceof File) || file.size === 0) {
+    return fail("Choose a CSV file to import.");
   }
-
-  const title = typeof titleRaw === "string" ? titleRaw.trim() : "";
-  const sourceUrl =
-    typeof urlRaw === "string" && urlRaw.trim() ? urlRaw.trim() : null;
-
-  const filename = file.name || "chart.csv";
-  const content = await file.text();
 
   let albumRows: AlbumRow[];
   try {
-    albumRows = parseRymCsv(content);
+    albumRows = parseRymCsv(await file.text());
   } catch (err) {
-    return c.text(`CSV parse error: ${(err as Error).message}`, 400);
+    return fail(`“${file.name}” isn't a valid chart CSV: ${(err as Error).message}`);
   }
 
   if (albumRows.length === 0) {
-    return c.text("CSV parsed to 0 albums — check the file format.", 400);
+    return fail(`“${file.name}” contains no albums. Is it an export from the RYM chart userscript?`);
   }
 
-  const derivedTitle =
-    title ||
-    filename
-      .replace(/\.csv$/i, "")
-      .replace(/^rym_album_charts_/, "")
-      .replace(/_/g, " ")
-      .trim() ||
-    "Untitled chart";
+  const chart = createChart({
+    title: title || deriveChartTitle(file.name || "chart.csv", sourceUrl),
+    sourceUrl,
+  });
+  const { inserted, skipped } = addAlbums(chart.id, albumRows);
 
-  const chart = createChart({ title: derivedTitle, sourceUrl });
-  addAlbums(chart.id, albumRows);
-
-  return c.redirect(`/charts/${chart.id}`);
+  return c.redirect(`/charts/${chart.id}?show=all&imported=${inserted}&skipped=${skipped}`);
 });
 
 // --- chart detail with filters ---
 
 app.get("/charts/:id", (c) => {
   const id = parseId(c.req.param("id"));
-  if (id === null) return c.text("invalid id", 400);
+  if (id === null) return notFound(c);
 
   const chart = getChart(id);
-  if (!chart) return c.text("chart not found", 404);
+  if (!chart) return notFound(c);
 
-  const albums = listAlbums(id);
-  const progress = chartProgress(id);
-  return c.html(chartDetail({ chart, albums, progress }));
+  // The status filter is remembered in a cookie (set client-side) so the
+  // chart reopens in the view the user was working in, e.g. "To listen".
+  const showParam = c.req.query("show") ?? getCookie(c, "show");
+  const show: ShowFilter = (SHOW_FILTERS as readonly string[]).includes(showParam ?? "")
+    ? (showParam as ShowFilter)
+    : "all";
+  const sortParam = c.req.query("sort") ?? "rank";
+  const sort: SortKey = sortParam in SORTS ? (sortParam as SortKey) : "rank";
+  const q = (c.req.query("q") ?? "").trim();
+
+  const importedRaw = c.req.query("imported");
+  const imported =
+    importedRaw !== undefined
+      ? { inserted: Number(importedRaw) || 0, skipped: Number(c.req.query("skipped")) || 0 }
+      : null;
+
+  return c.html(
+    chartDetail({
+      chart,
+      albums: listAlbums(id),
+      progress: chartProgress(id),
+      show,
+      sort,
+      q,
+      imported,
+    }),
+  );
 });
 
 // --- edit chart info ---
 
 app.get("/charts/:id/edit", (c) => {
   const id = parseId(c.req.param("id"));
-  if (id === null) return c.text("invalid id", 400);
-
-  const chart = getChart(id);
-  if (!chart) return c.text("chart not found", 404);
+  const chart = id === null ? null : getChart(id);
+  if (!chart) return notFound(c);
 
   return c.html(chartEditForm(chart));
 });
 
 app.post("/charts/:id/edit", async (c) => {
   const id = parseId(c.req.param("id"));
-  if (id === null) return c.text("invalid id", 400);
+  const chart = id === null ? null : getChart(id);
+  if (!chart || id === null) return notFound(c);
 
   const body = (await c.req.parseBody()) as Record<string, unknown>;
-  const titleRaw = body["title"];
-  const urlRaw = body["source_url"];
-
-  const title = typeof titleRaw === "string" ? titleRaw.trim() : "";
-  const sourceUrl =
-    typeof urlRaw === "string" && urlRaw.trim() ? urlRaw.trim() : null;
+  const title = field(body["title"]);
+  const sourceUrl = field(body["source_url"]) || null;
 
   if (!title) {
-    return c.text("Chart title is required.", 400);
+    return c.html(chartEditForm({ ...chart, title, source_url: sourceUrl }, "The chart needs a title."), 422);
   }
 
   updateChart(id, { title, sourceUrl });
   return c.redirect(`/charts/${id}`);
 });
 
-// --- HTMX: toggle listened ---
+// --- HTMX: toggle listened / starred ---
+//
+// Both return the re-rendered album row plus out-of-band fragments that keep
+// the progress card and filter counters in sync. `?ctx=starred` renders the
+// /starred variant of the row (no progress card on that page).
 
-app.patch("/charts/:id/albums/:albumId", (c) => {
-  const chartId = parseId(c.req.param("id"));
-  const albumId = parseId(c.req.param("albumId"));
+app.patch("/charts/:id/albums/:albumId", (c) => toggleResponse(c, toggleListened, "listened"));
+app.patch("/charts/:id/albums/:albumId/star", (c) => toggleResponse(c, toggleStarred, "starred"));
+
+function toggleResponse(
+  c: Context,
+  toggle: (chartId: number, albumId: number) => Album | null,
+  changed: "listened" | "starred",
+) {
+  const chartId = parseId(c.req.param("id") ?? "");
+  const albumId = parseId(c.req.param("albumId") ?? "");
   if (chartId === null || albumId === null) return c.text("invalid id", 400);
 
-  const album = toggleListened(chartId, albumId);
+  const album = toggle(chartId, albumId);
   if (!album) return c.text("album not found", 404);
-  return c.html(albumRow(chartId, album));
-});
 
-// --- HTMX: toggle starred ---
+  if (c.req.query("ctx") === "starred") {
+    const chart = getChart(chartId);
+    return c.html(albumItem(album, { ctx: "starred", chartTitle: chart?.title, changed }));
+  }
 
-app.patch("/charts/:id/albums/:albumId/star", (c) => {
-  const chartId = parseId(c.req.param("id"));
-  const albumId = parseId(c.req.param("albumId"));
-  if (chartId === null || albumId === null) return c.text("invalid id", 400);
-
-  const album = toggleStarred(chartId, albumId);
-  if (!album) return c.text("album not found", 404);
-  // Return the updated chart-detail row. On /starred the button uses
-  // hx-swap="delete" so the response is discarded; on chart-detail the
-  // button uses hx-swap="outerHTML" so this replaces the row in place.
-  return c.html(albumRow(chartId, album));
-});
+  const progress = chartProgress(chartId);
+  return c.html(
+    albumItem(album, { changed }) +
+      progressCard(progress, true) +
+      filterCountsOob(progress),
+  );
+}
 
 // --- delete (POST so plain HTML forms work without JS) ---
 
@@ -233,6 +257,16 @@ app.get("/cover", async (c) => {
     return c.text(`cover fetch failed: ${(err as Error).message}`, 502);
   }
 });
+
+app.notFound((c) => c.html(errorPage("Page not found", "There's nothing at this address."), 404));
+
+function notFound(c: Context) {
+  return c.html(errorPage("Chart not found", "It may have been deleted."), 404);
+}
+
+function field(v: unknown): string {
+  return typeof v === "string" ? v.trim() : "";
+}
 
 function parseId(raw: string): number | null {
   const n = Number(raw);

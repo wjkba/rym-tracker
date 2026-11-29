@@ -27,7 +27,7 @@ The SQLite database lives in `./data/rym-charts.db`. Stop the container with `do
 2. Install [dbeley/download-album-charts.user.js](https://github.com/dbeley/rym-userscripts/raw/main/download-album-charts.user.js). (If that URL has moved, browse the [rym-userscripts repo](https://github.com/dbeley/rym-userscripts) for the latest file.)
 3. On any RYM chart page (e.g. `https://rateyourmusic.com/charts/top/album/1970s/l:pl/`), a "Download CSV" button appears near the page header. Click it. Your browser saves a file like `rym_album_charts_top_1970_1970s_l_pl_2026-08-27_09-06-06.csv`.
 4. Open `http://localhost:7331/charts/new`, fill in an optional title + source URL, pick the CSV, click **Upload**.
-5. The chart detail page opens with the full table. Check off albums as you listen to them.
+5. The chart detail page opens with the full list. Tick albums off as you listen to them (click the circle, or use <kbd>j</kbd>/<kbd>k</kbd> to move and <kbd>x</kbd> to mark). The **To listen** filter hides what you've already heard and is remembered between visits.
 
 Re-uploading the same CSV is safe — duplicates are skipped (`UNIQUE(chart_id, artist, title)` + `INSERT OR IGNORE`).
 
@@ -81,6 +81,7 @@ src/
     charts/
       schema.ts         — types (Chart, Album, AlbumRow)
       parser.ts         — CSV → AlbumRow[]
+      title.ts          — default chart title from source URL / filename
       db.ts             — schema + queries (charts, albums, listened toggle)
       index.ts          — public exports
     stats/
@@ -88,15 +89,20 @@ src/
       index.ts          — public exports
   shared/
     views/              — HTML template functions
-      layout.ts         — base layout, CSS, esc() helper
+      layout.ts         — base layout, design tokens (dark-first), CSS, client JS
+      icons.ts          — inline SVG icons
+      format.ts         — relative dates, counts
       upload-form.ts
-      charts-list.ts
-      chart-detail.ts   — includes albumRow() for HTMX swap
+      chart-edit.ts
+      charts-list.ts    — chart cards with cover mosaic + "next up"
+      chart-detail.ts   — filters, search, sort; albumItem() for HTMX swap
+      starred-view.ts
       stats-view.ts
 test/
   fixtures/
     rym-1970s-polish.csv
   parser.test.ts        — 24 cases covering all edge cases
+  title.test.ts         — default chart title derivation
 ```
 
 ## Out of scope
