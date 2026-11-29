@@ -336,6 +336,8 @@ kbd {
 .search input { padding-left: 2.2rem !important; padding-right: 2rem !important; }
 .search kbd { position: absolute; right: 0.6rem; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--subtle); }
 .search input:focus + kbd, .search input:not(:placeholder-shown) + kbd { display: none; }
+.sort-hint { display: flex; align-items: center; gap: 0.5rem; margin: 0.6rem 0 0; color: var(--muted); font-size: 0.88rem; }
+.sort-hint .icon { color: var(--accent); }
 .sort-form { display: flex; align-items: center; gap: 0.4rem; margin: 0; }
 .sort-form label { font-size: 0.88rem; color: var(--muted); }
 

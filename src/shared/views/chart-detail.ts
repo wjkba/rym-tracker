@@ -1,7 +1,7 @@
 import { esc, layout, menu, nl2br } from "./layout";
 import { formatCount, plural, timeAgo } from "./format";
 import { icon } from "./icons";
-import type { Album, Chart, ChartProgress } from "../../features/charts";
+import { sortHiddenGems, type Album, type Chart, type ChartProgress } from "../../features/charts";
 
 export const SHOW_FILTERS = ["all", "todo", "listened", "starred"] as const;
 export type ShowFilter = (typeof SHOW_FILTERS)[number];
@@ -10,6 +10,7 @@ export const SORTS = {
   rank: "Chart rank",
   rating: "Highest rated",
   votes: "Most votes",
+  gems: "Hidden gems",
   year: "Oldest first",
   "year-desc": "Newest first",
   artist: "Artist A–Z",
@@ -92,6 +93,9 @@ export function chartDetail(opts: ChartDetailOpts): string {
           <noscript><button class="btn btn-ghost btn-sm" type="submit">Apply</button></noscript>
         </form>
       </div>
+      ${sort === "gems"
+        ? `<p class="sort-hint">${icon("info")} Less-voted half of the chart first, best rated on top. Ratings from only a few voters count for less.</p>`
+        : ""}
 
       ${albums.length === 0
         ? `<div class="list-empty"><strong>This chart has no albums</strong>The CSV may have been empty.</div>`
@@ -255,6 +259,8 @@ export function sortAlbums(albums: Album[], sort: SortKey): Album[] {
       return sorted.sort((a, b) => nullsLast(a.avg_rating, b.avg_rating, -1) || byRank(a, b));
     case "votes":
       return sorted.sort((a, b) => nullsLast(a.rating_count, b.rating_count, -1) || byRank(a, b));
+    case "gems":
+      return sortHiddenGems(sorted);
     case "year":
       return sorted.sort((a, b) => nullsLast(a.release_year, b.release_year, 1) || byRank(a, b));
     case "year-desc":

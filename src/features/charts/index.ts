@@ -3,6 +3,7 @@
 
 export type { Chart, Album, AlbumRow, ChartProgress } from "./schema";
 export { parseRymCsv, parseCount } from "./parser";
+export { sortHiddenGems } from "./gems";
 export { deriveChartTitle, titleFromFilename, titleFromUrl } from "./title";
 export {
   getDb,
