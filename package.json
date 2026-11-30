@@ -4,6 +4,7 @@
   "description": "Self-hosted album listening tracker for RateYourMusic chart exports",
   "type": "module",
   "private": true,
+  "license": "AGPL-3.0-or-later",
   "scripts": {
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",

@@ -127,3 +127,7 @@ The userscripts run inside your normal, logged-in browser session. Cloudflare se
 The chart parser handles everything the real chart exports contain: multi-line quoted fields, `N/A` values, vote shorthand like `1.2k`, three date formats and UTF-8 throughout.
 
 </details>
+
+## License
+
+[AGPL-3.0](LICENSE). If you run a modified version as a network service, you have to make its source available to the people using it.
