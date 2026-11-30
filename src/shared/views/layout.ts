@@ -7,7 +7,7 @@
 
 import { icon } from "./icons";
 
-export type NavSection = "charts" | "starred" | "stats" | "upload" | null;
+export type NavSection = "library" | "starred" | "stats" | "import" | null;
 
 export interface LayoutOpts {
   title: string;
@@ -26,7 +26,7 @@ export function layout(opts: LayoutOpts): string {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
-  <title>${esc(opts.title)} · rym-charts</title>
+  <title>${esc(opts.title)} · rym-tracker</title>
   <script>try{if(localStorage.getItem("theme")==="light")document.documentElement.dataset.theme="light"}catch(e){}</script>
   <script src="https://unpkg.com/htmx.org@1.9.12" defer></script>
   <style>${CSS}</style>
@@ -36,15 +36,15 @@ export function layout(opts: LayoutOpts): string {
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="topbar">
     <div class="topbar-inner">
-      <a href="/" class="brand">${icon("disc")}<span>rym-charts</span></a>
+      <a href="/" class="brand">${icon("disc")}<span>rym-tracker</span></a>
       <nav class="nav" aria-label="Main">
-        ${navLink("/", "Charts", "charts")}
+        ${navLink("/", "Library", "library")}
         ${navLink("/starred", "Starred", "starred")}
         ${navLink("/stats", "Stats", "stats")}
       </nav>
       <span class="spacer"></span>
       <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="Toggle light theme" title="Toggle light / dark theme">${icon("sun", "icon-sun")}${icon("moon", "icon-moon")}</button>
-      <a href="/charts/new" class="btn btn-primary btn-sm upload-link"${active === "upload" ? ' aria-current="page"' : ""}>${icon("upload")}<span>Upload</span></a>
+      <a href="/import" class="btn btn-primary btn-sm upload-link"${active === "import" ? ' aria-current="page"' : ""}>${icon("upload")}<span>Import</span></a>
     </div>
   </header>
   <main id="main" class="container">
@@ -91,7 +91,7 @@ export function errorPage(title: string, message: string): string {
     body: `<div class="empty-state">
       <h1>${esc(title)}</h1>
       <p class="muted">${esc(message)}</p>
-      <a class="btn btn-ghost" href="/">${icon("arrowRight")} Back to charts</a>
+      <a class="btn btn-ghost" href="/">${icon("arrowRight")} Back to library</a>
     </div>`,
   });
 }
@@ -313,7 +313,7 @@ kbd {
 .dialog-body { color: var(--muted); margin: 0 0 1.5rem; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
 
-/* ---------- chart toolbar ---------- */
+/* ---------- collection toolbar ---------- */
 .toolbar {
   position: sticky; top: 0; z-index: 20;
   display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center;
@@ -440,6 +440,22 @@ details.help[open] summary { border-bottom: 1px solid var(--border); }
 .album-rating strong { font-weight: 600; }
 .album-rating small { display: block; color: var(--subtle); font-size: 0.78rem; }
 .album-actions { display: flex; justify-content: flex-end; gap: 0.1rem; }
+.album-sub .type-tag { font-size: 0.78rem; padding: 0.05rem 0.4rem; border-radius: 5px; background: var(--surface-3); color: var(--muted); white-space: nowrap; }
+/* Lists carry no genre or rating data, so those two columns are dropped. */
+.album-head--plain, .album-list--plain .album { grid-template-columns: 2.5rem 2rem 56px minmax(0, 1fr) 4.75rem; }
+.album-section {
+  margin: 1.5rem 0 0.25rem; padding: 0 0.5rem 0.4rem; border-bottom: 1px solid var(--border-strong);
+  font-size: 0.8rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--subtle);
+}
+.album-section:first-child { margin-top: 0.5rem; }
+.album-note { margin-top: 0.35rem; font-size: 0.88rem; color: var(--muted); max-width: 70ch; }
+.album-note summary, .collection-desc summary { list-style: none; cursor: pointer; overflow-wrap: anywhere; }
+.album-note summary::-webkit-details-marker, .collection-desc summary::-webkit-details-marker { display: none; }
+.album-note summary:hover, .collection-desc summary:hover { color: var(--fg); }
+.album-note:not([open]) summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.collection-desc { margin: -0.5rem 0 1.25rem; color: var(--muted); max-width: 75ch; }
+.collection-desc:not([open]) summary { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.steps ul { margin: 0.4rem 0 0; padding-left: 1.1rem; display: grid; gap: 0.35rem; }
 .star-btn[aria-pressed="true"] { color: var(--star); }
 .star-btn[aria-pressed="true"] .icon { fill: currentColor; }
 .star-btn:hover { color: var(--star); }
@@ -465,6 +481,7 @@ details.help[open] summary { border-bottom: 1px solid var(--border); }
 
 /* ---------- charts grid ---------- */
 .summary-line { margin: -0.75rem 0 1.5rem; }
+.library-tabs { margin: -0.5rem 0 1.25rem; }
 .chart-grid { list-style: none; padding: 0; margin: 0; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); }
 .chart-card {
   position: relative; display: flex; flex-direction: column;
@@ -539,7 +556,7 @@ a.kpi:hover { border-color: var(--border-strong); text-decoration: none; }
   .search { min-width: 0; }
   .sort-form label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .album-head { display: none; }
-  .album { grid-template-columns: 2.5rem 48px minmax(0, 1fr) auto; gap: 0 0.75rem; padding: 0.65rem 0.25rem; }
+  .album, .album-list--plain .album { grid-template-columns: 2.5rem 48px minmax(0, 1fr) auto; gap: 0 0.75rem; padding: 0.65rem 0.25rem; }
   .album-rank, .album-genre, .album-rating, .album-actions .listen-link { display: none; }
   .album-actions { gap: 0; }
   .cover { width: 48px; height: 48px; }
@@ -637,7 +654,7 @@ const CLIENT_JS = `
     toast("Couldn't save that change. Try again.", { error: true });
   });
   document.addEventListener("htmx:sendError", function () {
-    toast("Can't reach the server. Is rym-charts running?", { error: true });
+    toast("Can't reach the server. Is rym-tracker running?", { error: true });
     $$("[data-busy-label]").forEach(function (b) { b.disabled = false; if (b.dataset.label) b.textContent = b.dataset.label; });
   });
   document.addEventListener("htmx:load", function (e) {
@@ -693,6 +710,14 @@ const CLIENT_JS = `
   }
   function refreshList() {
     var l = list(); if (!l) return;
+    // A section heading stays only while some album under it is visible.
+    $$(".album-section", l).forEach(function (h) {
+      var any = false;
+      for (var n = h.nextElementSibling; n && !n.classList.contains("album-section"); n = n.nextElementSibling) {
+        if (visible(n)) { any = true; break; }
+      }
+      h.hidden = !any;
+    });
     var n = $$(".album", l).filter(visible).length;
     var empty = $("#list-empty");
     if (empty) empty.hidden = n > 0;
@@ -724,8 +749,8 @@ const CLIENT_JS = `
 
   /* ---------- upload ---------- */
   function titleFromFilename(name) {
-    var s = name.replace(/\\.csv$/i, "").replace(/^rym_album_charts_/, "")
-      .replace(/_\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}$/, "").replace(/_/g, " ").replace(/\\s+/g, " ").trim();
+    var s = name.replace(/\\.(csv|json)$/i, "").replace(/^rym_(album_charts|list)_/, "")
+      .replace(/_\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}$/, "").replace(/[_-]/g, " ").replace(/\\s+/g, " ").trim();
     return s.charAt(0).toUpperCase() + s.slice(1);
   }
   function fmtSize(b) { return b < 1024 ? b + " B" : (b / 1024).toFixed(b < 10240 ? 1 : 0) + " KB"; }
@@ -738,7 +763,7 @@ const CLIENT_JS = `
       history.replaceState(history.state, "", u.pathname + u.search + u.hash);
     }
     refreshList();
-    // Deep links like /charts/5#album-12 (from Starred / Stats) must land on
+    // Deep links like /lists/5#album-12 (from Starred / Stats) must land on
     // the row even when the remembered filter would hide it.
     var target = location.hash && document.getElementById(location.hash.slice(1));
     if (target && target.classList.contains("album")) {
@@ -796,7 +821,9 @@ const CLIENT_JS = `
         $(".dz-name", zone).textContent = file.name;
         $(".dz-size", zone).textContent = fmtSize(file.size);
         var title = $("#title");
-        if (title) title.placeholder = "Defaults to \\u201c" + (titleFromFilename(file.name) || "Untitled chart") + "\\u201d";
+        if (title) title.placeholder = /\\.json$/i.test(file.name)
+          ? "Defaults to the list\\u2019s title on RYM"
+          : "Defaults to \\u201c" + (titleFromFilename(file.name) || "Untitled") + "\\u201d";
       }
     }
   });

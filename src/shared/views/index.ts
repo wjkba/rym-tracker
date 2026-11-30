@@ -2,10 +2,10 @@
 // Routes import from here so internal file splits can change without rippling.
 
 export { esc, nl2br, layout, errorPage } from "./layout";
-export { uploadForm } from "./upload-form";
-export { chartsList, type ChartWithProgress } from "./charts-list";
+export { importForm } from "./import-form";
+export { home, type CollectionCard } from "./home";
 export {
-  chartDetail,
+  collectionDetail,
   albumItem,
   progressCard,
   filterCountsOob,
@@ -13,7 +13,8 @@ export {
   SORTS,
   type ShowFilter,
   type SortKey,
-} from "./chart-detail";
-export { chartEditForm } from "./chart-edit";
+} from "./collection-detail";
+export { collectionEditForm } from "./collection-edit";
 export { statsView } from "./stats-view";
-export { starredView } from "./starred-view";
+export { starredView, collectionOf } from "./starred-view";
+export { KINDS, collectionHref } from "./kinds";

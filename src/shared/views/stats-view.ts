@@ -1,6 +1,7 @@
 import { esc, layout } from "./layout";
 import { formatCount, timeAgo } from "./format";
 import { icon } from "./icons";
+import { collectionHref } from "./kinds";
 import type { Stats } from "../../features/stats";
 
 const GENRES_SHOWN = 10;
@@ -8,15 +9,15 @@ const GENRES_SHOWN = 10;
 export function statsView(stats: Stats): string {
   const overallPct = stats.totalAlbums > 0 ? Math.round((stats.totalListened / stats.totalAlbums) * 100) : 0;
 
-  if (stats.totalCharts === 0) {
+  if (stats.totalCharts + stats.totalLists === 0) {
     return layout({
       title: "Stats",
       active: "stats",
       body: `<header class="page-head"><h1>Stats</h1></header>
         <div class="empty-state">
           ${icon("disc")}
-          <p class="muted">Stats appear once you've imported a chart and listened to a few albums.</p>
-          <a class="btn btn-primary" href="/charts/new">${icon("upload")} Upload a chart</a>
+          <p class="muted">Stats appear once you've imported a chart or list and listened to a few albums.</p>
+          <a class="btn btn-primary" href="/import">${icon("upload")} Import a chart or list</a>
         </div>`,
     });
   }
@@ -40,7 +41,8 @@ export function statsView(stats: Stats): string {
         <div class="kpi"><div class="value">${overallPct}%</div><div class="label">Overall completion</div></div>
         <div class="kpi"><div class="value">${formatCount(stats.listenedLast30)}</div><div class="label">Listened, last 30 days</div></div>
         <a class="kpi" href="/starred"><div class="value">${formatCount(stats.totalStarred)}</div><div class="label">Starred ${icon("arrowRight")}</div></a>
-        <a class="kpi" href="/"><div class="value">${formatCount(stats.totalCharts)}</div><div class="label">Charts ${icon("arrowRight")}</div></a>
+        <a class="kpi" href="/?kind=chart"><div class="value">${formatCount(stats.totalCharts)}</div><div class="label">Charts ${icon("arrowRight")}</div></a>
+        <a class="kpi" href="/?kind=list"><div class="value">${formatCount(stats.totalLists)}</div><div class="label">Lists ${icon("arrowRight")}</div></a>
       </div>
 
       <div class="panels">
@@ -83,7 +85,7 @@ export function statsView(stats: Stats): string {
       <section class="panel">
         <h2>Recently listened</h2>
         ${stats.recentAlbums.length === 0
-          ? `<p class="muted">Nothing yet. Open a chart and tick off the first album you listen to.</p>`
+          ? `<p class="muted">Nothing yet. Open a chart or list and tick off the first album you listen to.</p>`
           : `<ul class="recent">
               ${stats.recentAlbums
                 .map(
@@ -92,8 +94,8 @@ export function statsView(stats: Stats): string {
                       ? `<img class="cover" src="/cover?u=${encodeURIComponent(a.image_url)}" loading="lazy" alt="">`
                       : `<div class="cover cover-placeholder">${icon("disc")}</div>`}
                     <div style="min-width:0">
-                      <div class="album-title">${esc(a.title)}</div>
-                      <div class="album-sub">${esc(a.artist)}${a.release_year ? `<span class="sep">·</span>${a.release_year}` : ""}<span class="sep">·</span><a href="/charts/${a.chart_id}#album-${a.id}">${esc(a.chart_title)}</a></div>
+                      <div class="album-title">${esc(a.title || a.artist)}</div>
+                      <div class="album-sub">${esc(a.artist)}${a.release_year ? `<span class="sep">·</span>${a.release_year}` : ""}<span class="sep">·</span><a href="${collectionHref({ kind: a.collection_kind, id: a.collection_id })}#album-${a.id}">${esc(a.collection_title)}</a></div>
                     </div>
                     <span class="when">${timeAgo(a.listened_at)}</span>
                   </li>`,

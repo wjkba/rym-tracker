@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { sortHiddenGems, type Album } from "../src/features/charts";
+import { sortHiddenGems, type Album } from "../src/features/collections";
 
 let nextId = 1;
 function album(rank: number, rating: number | null, votes: number | null): Album {
   return {
-    id: nextId++, chart_id: 1, rank, artist: `A${rank}`, title: `T${rank}`,
+    id: nextId++, collection_id: 1, rank, artist: `A${rank}`, title: `T${rank}`,
     release_date: null, release_year: null, genres: "", avg_rating: rating,
-    rating_count: votes, review_count: null, image_url: null, source_url: null,
+    rating_count: votes, review_count: null, image_url: null, source_url: null, release_type: null, comment: null, section: null,
     listened: 0, listened_at: null, starred: 0, starred_at: null,
   };
 }

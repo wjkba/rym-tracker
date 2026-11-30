@@ -24,7 +24,7 @@ type Rated = Album & { avg_rating: number; rating_count: number };
 const isRated = (a: Album): a is Rated =>
   a.avg_rating !== null && a.rating_count !== null && a.rating_count > 0;
 
-const byRank = (a: Album, b: Album) => a.rank - b.rank;
+const byRank = (a: Album, b: Album) => a.rank - b.rank || a.id - b.id;
 
 export function sortHiddenGems(albums: Album[]): Album[] {
   const rated = albums.filter(isRated);

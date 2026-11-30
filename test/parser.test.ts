@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { parseCount, parseRymCsv } from "../src/features/charts";
+import { parseCount, parseRymCsv } from "../src/features/imports";
 
 const FIXTURE_PATH = "test/fixtures/rym-1970s-polish.csv";
 const fixture = readFileSync(FIXTURE_PATH, "utf-8");

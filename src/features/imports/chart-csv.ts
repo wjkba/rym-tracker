@@ -1,4 +1,4 @@
-// Parser for dbeley's RateYourMusic chart CSV export.
+// Parser for dbeley's RateYourMusic chart CSV export (download-album-charts.user.js).
 //
 // Edge cases the real export exhibits and we must handle:
 //   1. Multi-line quoted fields (titles/artists with literal newlines)
@@ -12,7 +12,7 @@
 // We delegate to csv-parse/sync rather than rolling our own so case (1) Just Works.
 
 import { parse } from "csv-parse/sync";
-import type { AlbumRow } from "./schema";
+import type { AlbumRow } from "../collections";
 
 interface RawRow {
   title?: string;
@@ -51,13 +51,13 @@ export function parseRymCsv(content: string): AlbumRow[] {
   });
 }
 
-function emptyToNull(s: string | undefined): string | null {
+export function emptyToNull(s: string | undefined): string | null {
   if (s == null) return null;
   const t = s.trim();
   return t === "" ? null : t;
 }
 
-function extractYear(s: string): number | null {
+export function extractYear(s: string): number | null {
   if (!s) return null;
   const m = s.match(/\b(?:19|20)\d{2}\b/);
   return m?.[0] ? Number(m[0]) : null;

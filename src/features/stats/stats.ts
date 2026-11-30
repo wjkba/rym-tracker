@@ -1,11 +1,11 @@
-// Aggregations across all charts. Pulled out of charts/db.ts because these
-// queries scan the whole table and don't belong to any single chart.
+// Aggregations across all collections. Pulled out of collections/db.ts because
+// these queries scan the whole table and don't belong to any single collection.
 
-import { getDb } from "../charts/db";
-import type { Album } from "../charts/schema";
+import { getDb, type AlbumInCollection } from "../collections";
 
 export interface Stats {
   totalCharts: number;
+  totalLists: number;
   totalAlbums: number;
   totalListened: number;
   totalStarred: number;
@@ -13,7 +13,7 @@ export interface Stats {
   listenedLast30: number;
   topGenres: Array<{ genre: string; count: number }>;
   byDecade: Array<{ decade: number; total: number; listened: number; percent: number }>;
-  recentAlbums: Array<Album & { chart_title: string }>;
+  recentAlbums: AlbumInCollection[];
 }
 
 export function getStats(): Stats {
@@ -21,11 +21,12 @@ export function getStats(): Stats {
 
   const totals = db
     .query<
-      { charts: number; albums: number; listened: number | null; starred: number | null },
+      { charts: number; lists: number; albums: number; listened: number | null; starred: number | null },
       []
     >(
       `SELECT
-         (SELECT COUNT(*) FROM charts) AS charts,
+         (SELECT COUNT(*) FROM collections WHERE kind = 'chart') AS charts,
+         (SELECT COUNT(*) FROM collections WHERE kind = 'list') AS lists,
          (SELECT COUNT(*) FROM albums) AS albums,
          (SELECT SUM(CASE WHEN listened = 1 THEN 1 ELSE 0 END) FROM albums) AS listened,
          (SELECT SUM(CASE WHEN starred = 1 THEN 1 ELSE 0 END) FROM albums) AS starred`,
@@ -33,6 +34,7 @@ export function getStats(): Stats {
     .get();
 
   const totalCharts = Number(totals?.charts ?? 0);
+  const totalLists = Number(totals?.lists ?? 0);
   const totalAlbums = Number(totals?.albums ?? 0);
   const totalListened = Number(totals?.listened ?? 0);
   const totalStarred = Number(totals?.starred ?? 0);
@@ -49,7 +51,7 @@ export function getStats(): Stats {
 
   // Genre split is post-query because genres is a comma-separated string.
   // Scoped to listened albums so the stats reflect what the user has actually
-  // engaged with, not the full chart backlog.
+  // engaged with, not the full backlog.
   const genreRows = db
     .query<{ genres: string }, []>("SELECT genres FROM albums WHERE listened = 1")
     .all();
@@ -89,15 +91,15 @@ export function getStats(): Stats {
     });
 
   const recentAlbums = db
-    .query<Album & { chart_title: string }, []>(
-      `SELECT albums.*, charts.title AS chart_title
+    .query<AlbumInCollection, []>(
+      `SELECT albums.*, collections.title AS collection_title, collections.kind AS collection_kind
        FROM albums
-       JOIN charts ON charts.id = albums.chart_id
+       JOIN collections ON collections.id = albums.collection_id
        WHERE albums.listened = 1
        ORDER BY albums.listened_at DESC
        LIMIT 10`,
     )
     .all();
 
-  return { totalCharts, totalAlbums, totalListened, totalStarred, listenedLast30, topGenres, byDecade, recentAlbums };
+  return { totalCharts, totalLists, totalAlbums, totalListened, totalStarred, listenedLast30, topGenres, byDecade, recentAlbums };
 }

@@ -1,13 +1,20 @@
 import { esc, layout, menu, nl2br } from "./layout";
 import { formatCount, plural, timeAgo } from "./format";
 import { icon } from "./icons";
-import { sortHiddenGems, type Album, type Chart, type ChartProgress } from "../../features/charts";
+import { KINDS, capitalize, collectionHref } from "./kinds";
+import {
+  sortHiddenGems,
+  type Album,
+  type Collection,
+  type CollectionKind,
+  type Progress,
+} from "../../features/collections";
 
 export const SHOW_FILTERS = ["all", "todo", "listened", "starred"] as const;
 export type ShowFilter = (typeof SHOW_FILTERS)[number];
 
 export const SORTS = {
-  rank: "Chart rank",
+  rank: "Collection order",
   rating: "Highest rated",
   votes: "Most votes",
   gems: "Hidden gems",
@@ -17,18 +24,35 @@ export const SORTS = {
 } as const;
 export type SortKey = keyof typeof SORTS;
 
-export interface ChartDetailOpts {
-  chart: Chart;
+/** Sorts that need RYM rating data, which list exports don't carry. */
+const RATING_SORTS: ReadonlySet<SortKey> = new Set(["rating", "votes", "gems"]);
+
+function sortOptions(kind: CollectionKind, hasRatings: boolean): Array<[SortKey, string]> {
+  return (Object.entries(SORTS) as Array<[SortKey, string]>)
+    .filter(([k]) => hasRatings || !RATING_SORTS.has(k))
+    .map(([k, label]) => [k, k === "rank" ? KINDS[kind].orderLabel : label]);
+}
+
+export interface CollectionDetailOpts {
+  collection: Collection;
   albums: Album[];
-  progress: ChartProgress;
+  progress: Progress;
   show: ShowFilter;
   sort: SortKey;
   q: string;
   imported?: { inserted: number; skipped: number } | null;
 }
 
-export function chartDetail(opts: ChartDetailOpts): string {
-  const { chart, progress, show, sort, q } = opts;
+export function collectionDetail(opts: CollectionDetailOpts): string {
+  const { collection: c, progress, show, q } = opts;
+  const kind = KINDS[c.kind];
+  const href = collectionHref(c);
+  const hasRatings = opts.albums.some((a) => a.avg_rating !== null);
+  const hasGenres = opts.albums.some((a) => a.genres !== "");
+  // Lists have neither: drop the empty columns rather than show a wall of dashes.
+  const plain = !hasRatings && !hasGenres;
+  const sorts = sortOptions(c.kind, hasRatings);
+  const sort: SortKey = sorts.some(([k]) => k === opts.sort) ? opts.sort : "rank";
   const albums = sortAlbums(opts.albums, sort);
   const tokens = q.toLowerCase().split(/\s+/).filter(Boolean);
 
@@ -45,29 +69,49 @@ export function chartDetail(opts: ChartDetailOpts): string {
   const filterTab = (key: ShowFilter, label: string, count: number) =>
     `<a href="${params({ show: key })}" data-show="${key}" aria-current="${show === key}">${label}<span class="count" id="count-${key}">${formatCount(count)}</span></a>`;
 
+  const meta = [
+    c.author ? `<span>${capitalize(kind.noun)} by <b>${esc(c.author)}</b></span>` : "",
+    `<span>${plural(progress.total, "album")}</span>`,
+    `<span>Imported ${timeAgo(c.imported_at)}</span>`,
+    c.source_url
+      ? `<a href="${esc(c.source_url)}" target="_blank" rel="noopener">View on RYM ${icon("external")}</a>`
+      : "",
+  ].filter(Boolean).join('<span class="sep">·</span>');
+
+  const rows: string[] = [];
+  let section: string | null = null;
+  for (const a of albums) {
+    // Section headings only make sense in the list's own order.
+    if (sort === "rank" && a.section && a.section !== section) {
+      rows.push(`<li class="album-section">${esc(a.section)}</li>`);
+    }
+    section = a.section;
+    rows.push(albumItem(a, { hidden: !matches(a, tokens), plain }));
+  }
+
   return layout({
-    title: chart.title,
-    active: "charts",
+    title: c.title,
+    active: "library",
     body: `
       ${opts.imported ? importedFlash(opts.imported) : ""}
       <header class="page-head">
         <div>
-          <h1>${esc(chart.title)}</h1>
-          <p class="meta">
-            <span>${plural(progress.total, "album")}</span>
-            <span class="sep">·</span>
-            <span>Imported ${timeAgo(chart.imported_at)}</span>
-            ${chart.source_url ? `<span class="sep">·</span><a href="${esc(chart.source_url)}" target="_blank" rel="noopener">View on RYM ${icon("external")}</a>` : ""}
-          </p>
+          <p class="eyebrow">${capitalize(kind.noun)}</p>
+          <h1>${esc(c.title)}</h1>
+          <p class="meta">${meta}</p>
         </div>
-        ${menu("Chart actions", [
-          `<a role="menuitem" class="menu-item" href="/charts/${chart.id}/edit">${icon("pencil")} Edit details</a>`,
+        ${menu(`${capitalize(kind.noun)} actions`, [
+          `<a role="menuitem" class="menu-item" href="${href}/edit">${icon("pencil")} Edit details</a>`,
           `<div class="menu-sep"></div>`,
-          deleteChartForm(chart, progress),
+          deleteCollectionForm(c, progress),
         ])}
       </header>
 
-      ${progressCard(progress)}
+      ${c.description
+        ? `<details class="collection-desc"><summary>${nl2br(c.description)}</summary></details>`
+        : ""}
+
+      ${progressCard(progress, c.kind)}
 
       <div class="toolbar">
         <nav class="segmented" aria-label="Filter albums">
@@ -78,15 +122,15 @@ export function chartDetail(opts: ChartDetailOpts): string {
         </nav>
         <label class="search">
           ${icon("search")}
-          <input class="input" id="album-search" type="search" value="${esc(q)}" placeholder="Search artist, title, genre…" autocomplete="off" aria-label="Search albums">
+          <input class="input" id="album-search" type="search" value="${esc(q)}" placeholder="Search artist, title, ${plain ? "note" : "genre"}…" autocomplete="off" aria-label="Search albums">
           <kbd>/</kbd>
         </label>
-        <form class="sort-form" method="get" action="/charts/${chart.id}">
+        <form class="sort-form" method="get" action="${href}">
           <input type="hidden" name="show" value="${show}">
           <input type="hidden" name="q" value="${esc(q)}">
           <label for="sort">Sort</label>
           <select class="select" id="sort" name="sort">
-            ${Object.entries(SORTS)
+            ${sorts
               .map(([k, label]) => `<option value="${k}"${k === sort ? " selected" : ""}>${label}</option>`)
               .join("")}
           </select>
@@ -94,16 +138,16 @@ export function chartDetail(opts: ChartDetailOpts): string {
         </form>
       </div>
       ${sort === "gems"
-        ? `<p class="sort-hint">${icon("info")} Less-voted half of the chart first, best rated on top. Ratings from only a few voters count for less.</p>`
+        ? `<p class="sort-hint">${icon("info")} Less-voted half of the ${kind.noun} first, best rated on top. Ratings from only a few voters count for less.</p>`
         : ""}
 
       ${albums.length === 0
-        ? `<div class="list-empty"><strong>This chart has no albums</strong>The CSV may have been empty.</div>`
-        : `<div class="album-head" aria-hidden="true">
-            <span></span><span class="r">#</span><span></span><span>Album</span><span>Genre</span><span class="r">Rating</span><span></span>
+        ? `<div class="list-empty"><strong>This ${kind.noun} has no albums</strong>The imported file may have been empty.</div>`
+        : `<div class="album-head${plain ? " album-head--plain" : ""}" aria-hidden="true">
+            <span></span><span class="r">#</span><span></span><span>Album</span>${plain ? "" : '<span>Genre</span><span class="r">Rating</span>'}<span></span>
           </div>
-          <ul class="album-list" data-show="${show}">
-            ${albums.map((a) => albumItem(a, { hidden: !matches(a, tokens) })).join("")}
+          <ul class="album-list${plain ? " album-list--plain" : ""}" data-show="${show}">
+            ${rows.join("")}
           </ul>
           <div id="list-empty" class="list-empty" hidden>
             <strong>Nothing to show</strong>
@@ -121,7 +165,7 @@ export function chartDetail(opts: ChartDetailOpts): string {
 }
 
 function importedFlash(r: { inserted: number; skipped: number }): string {
-  const skipped = r.skipped > 0 ? ` ${plural(r.skipped, "duplicate row")} skipped.` : "";
+  const skipped = r.skipped > 0 ? ` ${plural(r.skipped, "duplicate entry", "duplicate entries")} skipped.` : "";
   return `<div class="flash flash-success" role="status">
     ${icon("check")}
     <span>Imported ${plural(r.inserted, "album")}.${skipped} Tick them off as you listen.</span>
@@ -129,35 +173,36 @@ function importedFlash(r: { inserted: number; skipped: number }): string {
   </div>`;
 }
 
-export function deleteChartForm(chart: Chart, progress: ChartProgress): string {
+export function deleteCollectionForm(c: Collection, progress: Progress): string {
+  const noun = KINDS[c.kind].noun;
   const marks =
     progress.listened + progress.starred > 0
       ? ` Your ${plural(progress.listened, "listened mark")} and ${plural(progress.starred, "star")} on it will be lost.`
       : "";
-  return `<form class="menu-form" method="post" action="/charts/${chart.id}/delete"
-      hx-confirm="Delete “${esc(chart.title)}”?"
-      data-confirm-body="This removes the chart and its ${plural(progress.total, "album")}.${esc(marks)} This can't be undone."
-      data-confirm-label="Delete chart">
-    <button type="submit" role="menuitem" class="danger">${icon("trash")} Delete chart</button>
+  return `<form class="menu-form" method="post" action="${collectionHref(c)}/delete"
+      hx-confirm="Delete “${esc(c.title)}”?"
+      data-confirm-body="This removes the ${noun} and its ${plural(progress.total, "album")}.${esc(marks)} This can't be undone."
+      data-confirm-label="Delete ${noun}">
+    <button type="submit" role="menuitem" class="danger">${icon("trash")} Delete ${noun}</button>
   </form>`;
 }
 
 /** Progress summary. Re-sent out-of-band after every toggle so it stays live. */
-export function progressCard(p: ChartProgress, oob = false): string {
+export function progressCard(p: Progress, kind: CollectionKind, oob = false): string {
   const remaining = p.total - p.listened;
   const done = p.total > 0 && remaining === 0;
-  return `<section id="chart-progress" class="progress-card" aria-label="Progress"${oob ? ' hx-swap-oob="true"' : ""}>
+  return `<section id="collection-progress" class="progress-card" aria-label="Progress"${oob ? ' hx-swap-oob="true"' : ""}>
     <div class="progress-figure"><strong>${formatCount(p.listened)}</strong><span>of ${formatCount(p.total)} listened</span></div>
     <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.percent}" aria-label="${p.percent}% listened"><span style="width:${p.percent}%"></span></div>
     <div class="progress-line">
-      ${done ? `<span class="progress-done">Chart complete. Every album listened.</span>` : "<span></span>"}
+      ${done ? `<span class="progress-done">${capitalize(KINDS[kind].noun)} complete. Every album listened.</span>` : "<span></span>"}
       <span class="num">${done ? "100%" : `<b>${formatCount(remaining)}</b> to go · ${p.percent}%`}</span>
     </div>
   </section>`;
 }
 
 /** Filter tab counters, re-sent out-of-band after every toggle. */
-export function filterCountsOob(p: ChartProgress): string {
+export function filterCountsOob(p: Progress): string {
   const span = (key: ShowFilter, n: number) =>
     `<span class="count" id="count-${key}" hx-swap-oob="true">${formatCount(n)}</span>`;
   return (
@@ -169,12 +214,35 @@ export function filterCountsOob(p: ChartProgress): string {
 }
 
 export interface AlbumItemOpts {
-  /** "starred" renders the cross-chart variant used on /starred. */
-  ctx?: "chart" | "starred";
-  chartTitle?: string;
+  /** "starred" renders the cross-collection variant used on /starred. */
+  ctx?: "collection" | "starred";
+  /** Where the album lives; shown as a link on /starred. */
+  collection?: { id: number; kind: CollectionKind; title: string };
   /** Set on PATCH responses so the client can animate and offer undo. */
   changed?: "listened" | "starred";
   hidden?: boolean;
+  /** Collection has no genre or rating data: render without those columns. */
+  plain?: boolean;
+}
+
+const RELEASE_TYPES: Record<string, string> = {
+  ep: "EP",
+  single: "Single",
+  comp: "Compilation",
+  djmix: "DJ mix",
+  mixtape: "Mixtape",
+  musicvideo: "Music video",
+  video: "Video",
+  unauth: "Bootleg",
+  bootleg: "Bootleg",
+  additional: "Other release",
+  artist: "Artist",
+};
+
+/** Tag shown next to the artist; albums are the norm and get none. */
+function releaseTypeLabel(type: string | null): string | null {
+  if (!type || type === "album") return null;
+  return RELEASE_TYPES[type] ?? capitalize(type);
 }
 
 /**
@@ -182,16 +250,21 @@ export interface AlbumItemOpts {
  * must be a complete element with a stable id for hx-target to resolve.
  */
 export function albumItem(album: Album, opts: AlbumItemOpts = {}): string {
-  const ctx = opts.ctx ?? "chart";
-  const base = `/charts/${album.chart_id}/albums/${album.id}`;
-  const qs = ctx === "starred" ? "?ctx=starred" : "";
+  const ctx = opts.ctx ?? "collection";
+  const base = `/albums/${album.id}`;
+  const qs = new URLSearchParams();
+  if (ctx === "starred") qs.set("ctx", "starred");
+  if (opts.plain) qs.set("plain", "1");
+  const query = qs.size ? `?${qs}` : "";
   const artist = oneLine(album.artist);
-  const title = oneLine(album.title);
+  // Artist entries in lists have no release title: the artist is the entry.
+  const isArtistEntry = album.title === "" || album.release_type === "artist";
+  const title = isArtistEntry ? artist : oneLine(album.title);
 
   if (ctx === "starred" && !album.starred) {
     return `<li id="album-${album.id}" class="album is-removed">
       <span>Removed <b>${esc(title)}</b> from Starred.</span>
-      <button type="button" class="toast-action" hx-patch="${base}/star${qs}" hx-target="#album-${album.id}" hx-swap="outerHTML">Undo</button>
+      <button type="button" class="toast-action" hx-patch="${base}/star${query}" hx-target="#album-${album.id}" hx-swap="outerHTML">Undo</button>
     </li>`;
   }
 
@@ -201,18 +274,22 @@ export function albumItem(album: Album, opts: AlbumItemOpts = {}): string {
     : `<div class="cover cover-placeholder">${icon("disc")}</div>`;
   const rating = album.avg_rating !== null ? album.avg_rating.toFixed(2) : "—";
   const votes = album.rating_count !== null ? `${formatCount(album.rating_count)} votes` : "";
-  const rymUrl = `https://rateyourmusic.com/search?searchterm=${encodeURIComponent(`${artist} ${title}`)}&searchtype=l`;
-  const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(`${artist} ${title} full album`)}`;
+  const searchTerm = isArtistEntry ? artist : `${artist} ${title}`;
+  const rymUrl = album.source_url
+    ?? `https://rateyourmusic.com/search?searchterm=${encodeURIComponent(searchTerm)}&searchtype=${isArtistEntry ? "a" : "l"}`;
+  const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(isArtistEntry ? artist : `${searchTerm} full album`)}`;
   const listened = album.listened === 1;
   const starred = album.starred === 1;
+  const typeLabel = releaseTypeLabel(album.release_type);
 
   const classes = ["album", listened ? "is-listened" : "", starred ? "is-starred" : ""].filter(Boolean).join(" ");
 
   const sub = [
-    `<span>${esc(artist)}</span>`,
+    isArtistEntry ? "" : `<span>${esc(artist)}</span>`,
+    typeLabel ? `<span class="type-tag">${typeLabel}</span>` : "",
     album.release_year ? `<span>${album.release_year}</span>` : "",
-    ctx === "starred" && opts.chartTitle
-      ? `<span>in <a href="/charts/${album.chart_id}#album-${album.id}">${esc(opts.chartTitle)}</a></span>`
+    ctx === "starred" && opts.collection
+      ? `<span>in <a href="${collectionHref(opts.collection)}#album-${album.id}">${esc(opts.collection.title)}</a></span>`
       : "",
     listened ? `<span class="listened-tag">${icon("check")} ${timeAgo(album.listened_at) || "Listened"}</span>` : "",
   ]
@@ -227,30 +304,40 @@ export function albumItem(album: Album, opts: AlbumItemOpts = {}): string {
     .filter(Boolean)
     .join(" · ");
 
+  // Long notes are clamped; clicking the <summary> expands them.
+  const note = album.comment && ctx === "collection"
+    ? `<details class="album-note"><summary>${nl2br(album.comment)}</summary></details>`
+    : "";
+
+  const statCells = opts.plain
+    ? ""
+    : `<div class="album-genre" title="${esc(genres.join(", "))}">${genres[0] ? esc(genres[0]) : '<span class="subtle">—</span>'}${genres.length > 1 ? ` <span class="more">+${genres.length - 1}</span>` : ""}</div>
+    <div class="album-rating"><strong>${rating}</strong>${votes ? `<small>${votes}</small>` : ""}</div>`;
+
   return `<li id="album-${album.id}" class="${classes}" data-search="${esc(searchText(album))}" data-title="“${esc(title)}”"${opts.changed ? ` data-changed="${opts.changed}"` : ""}${opts.hidden ? " hidden" : ""}>
     <button type="button" id="check-${album.id}" class="check" aria-pressed="${listened}"
-            aria-label="Listened: ${esc(title)} by ${esc(artist)}" title="${listened ? "Mark as not listened" : "Mark as listened"} (x)"
-            hx-patch="${base}${qs}" hx-target="#album-${album.id}" hx-swap="outerHTML">${icon("check")}</button>
+            aria-label="Listened: ${esc(isArtistEntry ? title : `${title} by ${artist}`)}" title="${listened ? "Mark as not listened" : "Mark as listened"} (x)"
+            hx-patch="${base}${query}" hx-target="#album-${album.id}" hx-swap="outerHTML">${icon("check")}</button>
     <span class="album-rank">${album.rank}</span>
     ${cover}
     <div class="album-main">
-      <a class="album-title" href="${rymUrl}" target="_blank" rel="noopener" title="Find on RateYourMusic (o)">${nl2br(album.title)}</a>
+      <a class="album-title" href="${esc(rymUrl)}" target="_blank" rel="noopener" title="${album.source_url ? "Open" : "Find"} on RateYourMusic (o)">${isArtistEntry ? esc(title) : nl2br(album.title)}</a>
       <div class="album-sub">${sub}</div>
       <div class="album-mobile-meta">${mobileMeta}</div>
+      ${note}
     </div>
-    <div class="album-genre" title="${esc(genres.join(", "))}">${genres[0] ? esc(genres[0]) : '<span class="subtle">—</span>'}${genres.length > 1 ? ` <span class="more">+${genres.length - 1}</span>` : ""}</div>
-    <div class="album-rating"><strong>${rating}</strong>${votes ? `<small>${votes}</small>` : ""}</div>
+    ${statCells}
     <div class="album-actions">
       <a class="icon-btn listen-link" href="${ytUrl}" target="_blank" rel="noopener" title="Search on YouTube" aria-label="Search ${esc(title)} on YouTube">${icon("play")}</a>
       <button type="button" id="star-${album.id}" class="icon-btn star-btn" aria-pressed="${starred}"
               aria-label="Star ${esc(title)}" title="${starred ? "Unstar" : "Star"} (s)"
-              hx-patch="${base}/star${qs}" hx-target="#album-${album.id}" hx-swap="outerHTML">${icon("star")}</button>
+              hx-patch="${base}/star${query}" hx-target="#album-${album.id}" hx-swap="outerHTML">${icon("star")}</button>
     </div>
   </li>`;
 }
 
 export function sortAlbums(albums: Album[], sort: SortKey): Album[] {
-  const byRank = (a: Album, b: Album) => a.rank - b.rank;
+  const byRank = (a: Album, b: Album) => a.rank - b.rank || a.id - b.id;
   const nullsLast = (x: number | null, y: number | null, dir: 1 | -1) =>
     x === null ? (y === null ? 0 : 1) : y === null ? -1 : (x - y) * dir;
   const sorted = [...albums];
@@ -274,7 +361,9 @@ export function sortAlbums(albums: Album[], sort: SortKey): Album[] {
 
 /** Lowercased text the search box matches against (server and client). */
 function searchText(album: Album): string {
-  return oneLine(`${album.artist} ${album.title} ${album.genres} ${album.release_year ?? ""}`).toLowerCase();
+  return oneLine(
+    `${album.artist} ${album.title} ${album.genres} ${album.release_year ?? ""} ${album.comment ?? ""} ${album.section ?? ""}`,
+  ).toLowerCase();
 }
 
 function matches(album: Album, tokens: string[]): boolean {

@@ -1,0 +1,56 @@
+{
+  "format": "rym-tracker/list",
+  "version": 1,
+  "url": "https://rateyourmusic.com/list/someone/music-to-lift-heavy-things-to/",
+  "title": "Music to lift heavy things to",
+  "author": "someone",
+  "description": "Records for the gym.\n\nLoud ones first.",
+  "exported_at": "2026-11-30T12:00:00.000Z",
+  "items": [
+    {
+      "position": 3,
+      "type": "album",
+      "artist": "Bathory",
+      "title": "Blood Fire Death",
+      "release_date": "1988",
+      "url": "https://rateyourmusic.com/release/album/bathory/blood-fire-death/",
+      "image_url": "https://cdn.sonemic.net/i/150/s/0000000000000000000000000000000a/1",
+      "comment": "Opens slow.\nThen it doesn't.",
+      "section": "Warm-up"
+    },
+    {
+      "position": 2,
+      "type": "ep",
+      "artist": "Botch",
+      "title": "An Anthology of Dead Ends",
+      "release_date": "2002",
+      "url": "https://rateyourmusic.com/release/ep/botch/an-anthology-of-dead-ends/",
+      "image_url": null,
+      "comment": null,
+      "section": "Warm-up"
+    },
+    {
+      "position": 1,
+      "type": "album",
+      "artist": "Neurosis",
+      "title": "Through Silver in Blood",
+      "release_date": "1996",
+      "url": "https://rateyourmusic.com/release/album/neurosis/through-silver-in-blood/",
+      "image_url": null,
+      "comment": null,
+      "section": "Heavy sets"
+    },
+    {
+      "position": 4,
+      "type": "artist",
+      "artist": "Converge",
+      "title": "",
+      "release_date": null,
+      "url": "https://rateyourmusic.com/artist/converge",
+      "image_url": null,
+      "comment": "Any of them.",
+      "section": "Heavy sets"
+    },
+    { "position": 5, "type": "album", "artist": "", "title": "" }
+  ]
+}
