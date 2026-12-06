@@ -22,6 +22,7 @@ import {
   createCollection,
   deleteCollection,
   deriveTitle,
+  getAlbumInCollection,
   getCollection,
   listAlbums,
   listCollections,
@@ -42,6 +43,7 @@ import {
   SORTS,
   albumItem,
   collectionDetail,
+  collectionOf,
   collectionEditForm,
   collectionHref,
   errorPage,
@@ -239,25 +241,18 @@ function toggleResponse(
   const albumId = parseId(c.req.param("albumId") ?? "");
   if (albumId === null) return c.text("invalid id", 400);
 
-  const album = toggle(albumId);
+  if (!toggle(albumId)) return c.text("album not found", 404);
+  const album = getAlbumInCollection(albumId, parseId(c.req.query("c") ?? ""));
   if (!album) return c.text("album not found", 404);
-  const collection = getCollection(album.collection_id);
-  if (!collection) return c.text("album not found", 404);
 
   if (c.req.query("ctx") === "starred") {
-    return c.html(
-      albumItem(album, {
-        ctx: "starred",
-        collection: { id: collection.id, kind: collection.kind, title: collection.title },
-        changed,
-      }),
-    );
+    return c.html(albumItem(album, { ctx: "starred", collection: collectionOf(album), changed }));
   }
 
-  const progress = collectionProgress(collection.id);
+  const progress = collectionProgress(album.collection_id);
   return c.html(
     albumItem(album, { changed, plain: c.req.query("plain") === "1" }) +
-      progressCard(progress, collection.kind, true) +
+      progressCard(progress, album.collection_kind, true) +
       filterCountsOob(progress),
   );
 }

@@ -1,5 +1,5 @@
-// The collections migration must carry a pre-collections database over
-// without losing listened or starred marks.
+// Migrations must carry older databases over without losing listened or
+// starred marks.
 
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
@@ -56,10 +56,10 @@ describe("migrate", () => {
     expect(columns(db, "collections")).toEqual(
       expect.arrayContaining(["kind", "author", "description", "item_count"]),
     );
-    expect(columns(db, "albums")).toEqual(
-      expect.arrayContaining(["collection_id", "starred", "starred_at", "release_type", "comment", "section"]),
+    expect(columns(db, "albums")).toEqual(expect.arrayContaining(["starred", "starred_at", "release_type"]));
+    expect(columns(db, "collection_items")).toEqual(
+      expect.arrayContaining(["collection_id", "album_id", "rank", "comment", "section"]),
     );
-    expect(columns(db, "albums")).not.toContain("chart_id");
 
     const c = db.query<{ kind: string; title: string; item_count: number }, []>("SELECT * FROM collections").get();
     expect(c).toMatchObject({ kind: "chart", title: "Top 1970s", item_count: 2 });
@@ -68,18 +68,33 @@ describe("migrate", () => {
       "SELECT listened, starred FROM albums WHERE title = 'Tago Mago'",
     ).get();
     expect(tago).toEqual({ listened: 1, starred: 0 });
-    expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(1);
+    expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(2);
   });
 
-  test("keeps the unique constraint and the cascade on the renamed columns", () => {
+  test("merges an album found in several collections into one, keeping any mark", () => {
     const db = legacyDb();
+    db.exec(`
+      INSERT INTO charts (title, imported_at) VALUES ('Krautrock', '2026-02-01 00:00:00');
+      INSERT INTO albums (chart_id, rank, artist, title, genres, listened, listened_at)
+        VALUES (2, 5, 'CAN', 'Tago  Mago', 'Krautrock', 1, '2026-03-01T00:00:00.000Z'),
+               (2, 1, 'Neu!', 'Neu!', '', 0, NULL);
+    `);
     migrate(db);
 
-    const dup = db.prepare("INSERT OR IGNORE INTO albums (collection_id, rank, artist, title) VALUES (1, 3, 'Can', 'Tago Mago')").run();
-    expect(dup.changes).toBe(0);
+    const albums = db.query<{ title: string; genres: string; listened: number; listened_at: string | null }, []>(
+      "SELECT title, genres, listened, listened_at FROM albums ORDER BY id",
+    ).all();
+    expect(albums).toHaveLength(2);
+    expect(albums.find((a) => a.title.startsWith("Tago"))).toMatchObject({
+      genres: "Krautrock",
+      listened: 1,
+      listened_at: "2026-01-01T00:00:00.000Z",
+    });
 
-    db.exec("DELETE FROM collections WHERE id = 1");
-    expect(db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM albums").get()?.n).toBe(0);
+    const counts = db.query<{ title: string; item_count: number }, []>("SELECT title, item_count FROM collections ORDER BY id").all();
+    expect(counts).toEqual([{ title: "Top 1970s", item_count: 2 }, { title: "Krautrock", item_count: 2 }]);
+    const ranks = db.query<{ rank: number }, []>("SELECT rank FROM collection_items WHERE collection_id = 2 ORDER BY rank").all();
+    expect(ranks.map((r) => r.rank)).toEqual([1, 5]);
   });
 
   test("creates the schema on an empty database and is idempotent", () => {
@@ -87,6 +102,7 @@ describe("migrate", () => {
     migrate(db);
     migrate(db);
     expect(columns(db, "collections")).toContain("kind");
-    expect(columns(db, "albums")).toContain("collection_id");
+    expect(columns(db, "albums")).toContain("match_key");
+    expect(columns(db, "collection_items")).toContain("album_id");
   });
 });

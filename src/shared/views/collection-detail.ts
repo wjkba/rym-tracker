@@ -4,7 +4,7 @@ import { icon } from "./icons";
 import { KINDS, capitalize, collectionHref } from "./kinds";
 import {
   sortHiddenGems,
-  type Album,
+  type CollectionAlbum as Album,
   type Collection,
   type CollectionKind,
   type Progress,
@@ -252,10 +252,11 @@ function releaseTypeLabel(type: string | null): string | null {
 export function albumItem(album: Album, opts: AlbumItemOpts = {}): string {
   const ctx = opts.ctx ?? "collection";
   const base = `/albums/${album.id}`;
-  const qs = new URLSearchParams();
+  // `c` names the collection the row is shown for: the album may sit in several.
+  const qs = new URLSearchParams({ c: String(album.collection_id) });
   if (ctx === "starred") qs.set("ctx", "starred");
   if (opts.plain) qs.set("plain", "1");
-  const query = qs.size ? `?${qs}` : "";
+  const query = `?${qs}`;
   const artist = oneLine(album.artist);
   // Artist entries in lists have no release title: the artist is the entry.
   const isArtistEntry = album.title === "" || album.release_type === "artist";

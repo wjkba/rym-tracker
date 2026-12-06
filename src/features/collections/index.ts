@@ -6,6 +6,7 @@ export {
   type Collection,
   type CollectionKind,
   type Album,
+  type CollectionAlbum,
   type AlbumRow,
   type Progress,
 } from "./schema";
@@ -27,6 +28,8 @@ export {
   toggleListened,
   toggleStarred,
   listStarred,
+  listRecentlyListened,
+  getAlbumInCollection,
   collectionProgress,
   collectionPreview,
   type CreateCollectionOpts,

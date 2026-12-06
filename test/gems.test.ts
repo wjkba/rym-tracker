@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { sortHiddenGems, type Album } from "../src/features/collections";
+import { sortHiddenGems, type CollectionAlbum as Album } from "../src/features/collections";
 
 let nextId = 1;
 function album(rank: number, rating: number | null, votes: number | null): Album {

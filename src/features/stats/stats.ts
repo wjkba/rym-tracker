@@ -1,7 +1,11 @@
 // Aggregations across all collections. Pulled out of collections/db.ts because
 // these queries scan the whole table and don't belong to any single collection.
 
-import { getDb, type AlbumInCollection } from "../collections";
+import { getDb, listRecentlyListened, type AlbumInCollection } from "../collections";
+
+// Albums kept only for their marks, after their collections were deleted,
+// are not part of the library.
+const IN_LIBRARY = "EXISTS (SELECT 1 FROM collection_items ci WHERE ci.album_id = albums.id)";
 
 export interface Stats {
   totalCharts: number;
@@ -27,9 +31,9 @@ export function getStats(): Stats {
       `SELECT
          (SELECT COUNT(*) FROM collections WHERE kind = 'chart') AS charts,
          (SELECT COUNT(*) FROM collections WHERE kind = 'list') AS lists,
-         (SELECT COUNT(*) FROM albums) AS albums,
-         (SELECT SUM(CASE WHEN listened = 1 THEN 1 ELSE 0 END) FROM albums) AS listened,
-         (SELECT SUM(CASE WHEN starred = 1 THEN 1 ELSE 0 END) FROM albums) AS starred`,
+         (SELECT COUNT(*) FROM albums WHERE ${IN_LIBRARY}) AS albums,
+         (SELECT SUM(CASE WHEN listened = 1 THEN 1 ELSE 0 END) FROM albums WHERE ${IN_LIBRARY}) AS listened,
+         (SELECT SUM(CASE WHEN starred = 1 THEN 1 ELSE 0 END) FROM albums WHERE ${IN_LIBRARY}) AS starred`,
     )
     .get();
 
@@ -44,7 +48,7 @@ export function getStats(): Stats {
   const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
   const recent = db
     .query<{ n: number }, [string]>(
-      "SELECT COUNT(*) AS n FROM albums WHERE listened = 1 AND listened_at >= ?",
+      `SELECT COUNT(*) AS n FROM albums WHERE listened = 1 AND listened_at >= ? AND ${IN_LIBRARY}`,
     )
     .get(cutoff);
   const listenedLast30 = Number(recent?.n ?? 0);
@@ -53,7 +57,7 @@ export function getStats(): Stats {
   // Scoped to listened albums so the stats reflect what the user has actually
   // engaged with, not the full backlog.
   const genreRows = db
-    .query<{ genres: string }, []>("SELECT genres FROM albums WHERE listened = 1")
+    .query<{ genres: string }, []>(`SELECT genres FROM albums WHERE listened = 1 AND ${IN_LIBRARY}`)
     .all();
   const genreCounts = new Map<string, number>();
   for (const r of genreRows) {
@@ -76,7 +80,7 @@ export function getStats(): Stats {
          COUNT(*) AS total,
          SUM(CASE WHEN listened = 1 THEN 1 ELSE 0 END) AS listened
        FROM albums
-       WHERE release_year IS NOT NULL
+       WHERE release_year IS NOT NULL AND ${IN_LIBRARY}
        GROUP BY decade
        ORDER BY decade ASC`,
     )
@@ -90,16 +94,7 @@ export function getStats(): Stats {
       return { decade: Number(r.decade), total, listened, percent };
     });
 
-  const recentAlbums = db
-    .query<AlbumInCollection, []>(
-      `SELECT albums.*, collections.title AS collection_title, collections.kind AS collection_kind
-       FROM albums
-       JOIN collections ON collections.id = albums.collection_id
-       WHERE albums.listened = 1
-       ORDER BY albums.listened_at DESC
-       LIMIT 10`,
-    )
-    .all();
+  const recentAlbums = listRecentlyListened(10);
 
   return { totalCharts, totalLists, totalAlbums, totalListened, totalStarred, listenedLast30, topGenres, byDecade, recentAlbums };
 }

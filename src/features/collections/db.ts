@@ -4,12 +4,14 @@
 // need a connection pool or async wrappers. The schema is versioned with
 // PRAGMA user_version; see migrate() below.
 //
-// Re-import is idempotent via UNIQUE(collection_id, artist, title) + INSERT OR IGNORE.
+// Albums are shared across collections and identified by match_key, a
+// normalised "artist + title". Chart exports carry no RYM release URL, so
+// that is the only identity both import formats have.
 
-import { Database } from "bun:sqlite";
+import { Database, type SQLQueryBindings } from "bun:sqlite";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { Album, AlbumRow, Collection, CollectionKind, Progress } from "./schema";
+import type { Album, AlbumRow, Collection, CollectionAlbum, CollectionKind, Progress } from "./schema";
 
 let dbInstance: Database | null = null;
 
@@ -60,33 +62,74 @@ export function closeDb(): void {
   }
 }
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 /**
  * Bring any database up to SCHEMA_VERSION.
  *
- * Version 0 is everything before collections existed: a `charts` table and
- * `albums.chart_id`, possibly without the starred columns. Version 1 renames
- * those to `collections` / `collection_id` and adds the list fields. SQLite
- * rewrites the foreign key and UNIQUE constraint on rename, so existing
- * listened and starred marks carry over untouched.
+ * - 0: everything before collections existed: a `charts` table and
+ *   `albums.chart_id`, possibly without the starred columns.
+ * - 1: `collections`, with one album row per collection entry, each carrying
+ *   its own listened and starred marks.
+ * - 2: albums stand alone and collection_items places them in collections.
+ *
+ * Every step keeps listened and starred marks.
  */
 export function migrate(db: Database): void {
-  const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
+  let version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
   if (version >= SCHEMA_VERSION) return;
 
   const hasTable = (name: string) =>
     db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== null;
 
   db.transaction(() => {
-    if (hasTable("charts")) {
-      migrateFromCharts(db);
-    } else if (!hasTable("collections")) {
-      createSchema(db);
+    if (version === 0) {
+      if (hasTable("charts")) {
+        migrateFromCharts(db);
+        version = 1;
+      } else if (hasTable("collections")) {
+        version = 1;
+      } else {
+        createSchema(db);
+        version = SCHEMA_VERSION;
+      }
     }
+    if (version === 1) splitAlbums(db);
+    createIndexes(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   })();
 }
+
+const ALBUMS_TABLE = `
+  CREATE TABLE albums (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    match_key TEXT NOT NULL UNIQUE,
+    artist TEXT NOT NULL,
+    title TEXT NOT NULL,
+    release_date TEXT,
+    release_year INTEGER,
+    genres TEXT NOT NULL DEFAULT '',
+    avg_rating REAL,
+    rating_count INTEGER,
+    review_count INTEGER,
+    image_url TEXT,
+    source_url TEXT,
+    release_type TEXT,
+    listened INTEGER NOT NULL DEFAULT 0,
+    listened_at TEXT,
+    starred INTEGER NOT NULL DEFAULT 0,
+    starred_at TEXT
+  );
+
+  CREATE TABLE collection_items (
+    collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    album_id INTEGER NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+    rank INTEGER NOT NULL,
+    comment TEXT,
+    section TEXT,
+    PRIMARY KEY (collection_id, album_id)
+  );
+`;
 
 function createSchema(db: Database): void {
   db.exec(`
@@ -101,32 +144,8 @@ function createSchema(db: Database): void {
       imported_at TEXT NOT NULL DEFAULT (datetime('now')),
       item_count INTEGER NOT NULL DEFAULT 0
     );
-
-    CREATE TABLE albums (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
-      rank INTEGER NOT NULL,
-      artist TEXT NOT NULL,
-      title TEXT NOT NULL,
-      release_date TEXT,
-      release_year INTEGER,
-      genres TEXT NOT NULL DEFAULT '',
-      avg_rating REAL,
-      rating_count INTEGER,
-      review_count INTEGER,
-      image_url TEXT,
-      source_url TEXT,
-      release_type TEXT,
-      comment TEXT,
-      section TEXT,
-      listened INTEGER NOT NULL DEFAULT 0,
-      listened_at TEXT,
-      starred INTEGER NOT NULL DEFAULT 0,
-      starred_at TEXT,
-      UNIQUE(collection_id, artist, title)
-    );
+    ${ALBUMS_TABLE}
   `);
-  createIndexes(db);
 }
 
 function migrateFromCharts(db: Database): void {
@@ -153,16 +172,99 @@ function migrateFromCharts(db: Database): void {
     ALTER TABLE collections ADD COLUMN description TEXT;
     ALTER TABLE albums RENAME COLUMN chart_id TO collection_id;
   `);
-  createIndexes(db);
+}
+
+/**
+ * Merge per-collection album rows that are the same album into one, keeping
+ * a mark if any copy had it and the earliest time it was set.
+ */
+function splitAlbums(db: Database): void {
+  db.exec("ALTER TABLE albums RENAME TO albums_v1");
+  db.exec(ALBUMS_TABLE);
+
+  const rows = db
+    .query<CollectionAlbum, []>(
+      `SELECT albums_v1.* FROM albums_v1
+       JOIN collections ON collections.id = albums_v1.collection_id
+       ORDER BY collections.imported_at DESC, collections.id DESC, albums_v1.id`,
+    )
+    .all();
+
+  // Newest collection first, so its metadata wins, as it would on import.
+  const merged = new Map<string, CollectionAlbum>();
+  for (const r of rows) {
+    const key = albumKey(r.artist, r.title);
+    const m = merged.get(key);
+    if (!m) {
+      merged.set(key, { ...r });
+      continue;
+    }
+    m.release_date ??= r.release_date;
+    m.release_year ??= r.release_year;
+    m.avg_rating ??= r.avg_rating;
+    m.rating_count ??= r.rating_count;
+    m.review_count ??= r.review_count;
+    m.image_url ??= r.image_url;
+    m.source_url ??= r.source_url;
+    m.release_type ??= r.release_type;
+    m.genres ||= r.genres;
+    for (const flag of ["listened", "starred"] as const) {
+      if (r[flag] !== 1) continue;
+      const at = `${flag}_at` as const;
+      m[at] = m[flag] === 1 ? earliest(m[at], r[at]) : r[at];
+      m[flag] = 1;
+    }
+  }
+
+  const insertAlbum = db.prepare(`
+    INSERT INTO albums (
+      match_key, artist, title, release_date, release_year, genres, avg_rating, rating_count,
+      review_count, image_url, source_url, release_type, listened, listened_at, starred, starred_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const ids = new Map<string, number>();
+  for (const [key, m] of merged) {
+    const result = insertAlbum.run(
+      key, m.artist, m.title, m.release_date, m.release_year, m.genres, m.avg_rating, m.rating_count,
+      m.review_count, m.image_url, m.source_url, m.release_type, m.listened, m.listened_at, m.starred, m.starred_at,
+    );
+    ids.set(key, Number(result.lastInsertRowid));
+  }
+
+  const insertItem = db.prepare(
+    "INSERT OR IGNORE INTO collection_items (collection_id, album_id, rank, comment, section) VALUES (?, ?, ?, ?, ?)",
+  );
+  for (const r of rows) {
+    insertItem.run(r.collection_id, ids.get(albumKey(r.artist, r.title))!, r.rank, r.comment, r.section);
+  }
+
+  db.exec(`
+    DROP TABLE albums_v1;
+    UPDATE collections SET item_count = (SELECT COUNT(*) FROM collection_items WHERE collection_id = collections.id);
+  `);
+}
+
+function earliest(a: string | null, b: string | null): string | null {
+  if (a === null || b === null) return a ?? b;
+  return a < b ? a : b;
 }
 
 function createIndexes(db: Database): void {
   db.exec(`
-    CREATE INDEX IF NOT EXISTS idx_albums_collection ON albums(collection_id);
+    CREATE INDEX IF NOT EXISTS idx_items_album ON collection_items(album_id);
     CREATE INDEX IF NOT EXISTS idx_albums_listened ON albums(listened);
     CREATE INDEX IF NOT EXISTS idx_albums_starred ON albums(starred);
     CREATE INDEX IF NOT EXISTS idx_albums_year ON albums(release_year);
   `);
+}
+
+/**
+ * Identity of an album across collections: artist and title, ignoring case,
+ * Unicode compatibility forms and runs of whitespace.
+ */
+export function albumKey(artist: string, title: string): string {
+  const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+  return `${norm(artist)}\u0000${norm(title)}`;
 }
 
 // --- collection queries ---
@@ -234,9 +336,20 @@ export function countCollections(): Record<CollectionKind, number> {
   return counts;
 }
 
+/**
+ * Delete a collection. Its albums stay if they carry a mark or sit in another
+ * collection, so re-importing it later brings the marks back.
+ */
 export function deleteCollection(id: number): void {
   const db = getDb();
-  db.prepare("DELETE FROM collections WHERE id = ?").run(id);
+  db.transaction(() => {
+    db.prepare("DELETE FROM collections WHERE id = ?").run(id);
+    db.exec(`
+      DELETE FROM albums
+      WHERE listened = 0 AND starred = 0
+        AND NOT EXISTS (SELECT 1 FROM collection_items WHERE album_id = albums.id)
+    `);
+  })();
 }
 
 // --- album queries ---
@@ -248,22 +361,36 @@ export interface AddAlbumsResult {
 
 export function addAlbums(collectionId: number, albums: AlbumRow[]): AddAlbumsResult {
   const db = getDb();
-  const stmt = db.prepare(`
-    INSERT OR IGNORE INTO albums (
-      collection_id, rank, artist, title, release_date, release_year, genres,
-      avg_rating, rating_count, review_count, image_url,
-      source_url, release_type, comment, section
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  // An album already in the library keeps its marks; the import fills in or
+  // refreshes metadata it carries, and leaves alone what it lacks.
+  const upsertAlbum = db.prepare<{ id: number }, SQLQueryBindings[]>(`
+    INSERT INTO albums (
+      match_key, artist, title, release_date, release_year, genres,
+      avg_rating, rating_count, review_count, image_url, source_url, release_type
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(match_key) DO UPDATE SET
+      release_date = COALESCE(excluded.release_date, release_date),
+      release_year = COALESCE(excluded.release_year, release_year),
+      genres = CASE WHEN excluded.genres != '' THEN excluded.genres ELSE genres END,
+      avg_rating = COALESCE(excluded.avg_rating, avg_rating),
+      rating_count = COALESCE(excluded.rating_count, rating_count),
+      review_count = COALESCE(excluded.review_count, review_count),
+      image_url = COALESCE(excluded.image_url, image_url),
+      source_url = COALESCE(excluded.source_url, source_url),
+      release_type = COALESCE(excluded.release_type, release_type)
+    RETURNING id
   `);
+  const insertItem = db.prepare(
+    "INSERT OR IGNORE INTO collection_items (collection_id, album_id, rank, comment, section) VALUES (?, ?, ?, ?, ?)",
+  );
 
   let inserted = 0;
   let skipped = 0;
 
   db.transaction(() => {
     for (const a of albums) {
-      const result = stmt.run(
-        collectionId,
-        a.rank,
+      const album = upsertAlbum.get(
+        albumKey(a.artist, a.title),
         a.artist,
         a.title,
         a.release_date,
@@ -275,24 +402,30 @@ export function addAlbums(collectionId: number, albums: AlbumRow[]): AddAlbumsRe
         a.image_url,
         a.source_url ?? null,
         a.release_type ?? null,
-        a.comment ?? null,
-        a.section ?? null,
-      );
+      )!;
+      const result = insertItem.run(collectionId, album.id, a.rank, a.comment ?? null, a.section ?? null);
       if (result.changes > 0) inserted++;
       else skipped++;
     }
     db.prepare(
-      "UPDATE collections SET item_count = (SELECT COUNT(*) FROM albums WHERE collection_id = ?) WHERE id = ?",
+      "UPDATE collections SET item_count = (SELECT COUNT(*) FROM collection_items WHERE collection_id = ?) WHERE id = ?",
     ).run(collectionId, collectionId);
   })();
 
   return { inserted, skipped };
 }
 
-export function listAlbums(collectionId: number): Album[] {
+const COLLECTION_ALBUM_COLUMNS = "albums.*, ci.collection_id, ci.rank, ci.comment, ci.section";
+
+export function listAlbums(collectionId: number): CollectionAlbum[] {
   const db = getDb();
   return db
-    .query<Album, [number]>("SELECT * FROM albums WHERE collection_id = ? ORDER BY rank ASC, id ASC")
+    .query<CollectionAlbum, [number]>(
+      `SELECT ${COLLECTION_ALBUM_COLUMNS}
+       FROM collection_items ci JOIN albums ON albums.id = ci.album_id
+       WHERE ci.collection_id = ?
+       ORDER BY ci.rank ASC, albums.id ASC`,
+    )
     .all(collectionId);
 }
 
@@ -317,23 +450,59 @@ function toggleFlag(albumId: number, flag: "listened" | "starred"): Album | null
   return { ...existing, [flag]: value, [`${flag}_at`]: at };
 }
 
-/** An album plus the collection it belongs to, for cross-collection pages. */
-export type AlbumInCollection = Album & {
+/** An album plus a collection it appears in, for cross-collection pages. */
+export type AlbumInCollection = CollectionAlbum & {
   collection_title: string;
   collection_kind: CollectionKind;
 };
+
+// Pages that list albums across the library show each album once, linked to
+// the first collection it was imported with.
+const SELECT_ALBUM_IN_COLLECTION = `
+  SELECT ${COLLECTION_ALBUM_COLUMNS}, c.title AS collection_title, c.kind AS collection_kind
+  FROM albums
+  JOIN collection_items ci ON ci.album_id = albums.id
+  JOIN collections c ON c.id = ci.collection_id`;
+
+const IN_FIRST_COLLECTION = `${SELECT_ALBUM_IN_COLLECTION}
+  WHERE ci.collection_id = (
+    SELECT ci2.collection_id FROM collection_items ci2
+    JOIN collections c2 ON c2.id = ci2.collection_id
+    WHERE ci2.album_id = albums.id
+    ORDER BY c2.imported_at ASC, c2.id ASC LIMIT 1
+  )`;
+
+/**
+ * The album as it appears in the given collection, or in its first one when
+ * the collection is not given or doesn't hold it.
+ */
+export function getAlbumInCollection(albumId: number, collectionId: number | null): AlbumInCollection | null {
+  const db = getDb();
+  if (collectionId !== null) {
+    const inGiven = db
+      .query<AlbumInCollection, [number, number]>(`${SELECT_ALBUM_IN_COLLECTION} WHERE albums.id = ? AND ci.collection_id = ?`)
+      .get(albumId, collectionId);
+    if (inGiven) return inGiven;
+  }
+  return db.query<AlbumInCollection, [number]>(`${IN_FIRST_COLLECTION} AND albums.id = ?`).get(albumId) ?? null;
+}
 
 export function listStarred(): AlbumInCollection[] {
   const db = getDb();
   return db
     .query<AlbumInCollection, []>(
-      `SELECT albums.*, collections.title AS collection_title, collections.kind AS collection_kind
-       FROM albums
-       JOIN collections ON collections.id = albums.collection_id
-       WHERE albums.starred = 1
-       ORDER BY albums.starred_at DESC, albums.id DESC`,
+      `${IN_FIRST_COLLECTION} AND albums.starred = 1 ORDER BY albums.starred_at DESC, albums.id DESC`,
     )
     .all();
+}
+
+export function listRecentlyListened(limit: number): AlbumInCollection[] {
+  const db = getDb();
+  return db
+    .query<AlbumInCollection, [number]>(
+      `${IN_FIRST_COLLECTION} AND albums.listened = 1 ORDER BY albums.listened_at DESC LIMIT ?`,
+    )
+    .all(limit);
 }
 
 export function collectionProgress(collectionId: number): Progress {
@@ -345,9 +514,10 @@ export function collectionProgress(collectionId: number): Progress {
     >(
       `SELECT
          COUNT(*) AS total,
-         SUM(CASE WHEN listened = 1 THEN 1 ELSE 0 END) AS listened,
-         SUM(CASE WHEN starred = 1 THEN 1 ELSE 0 END) AS starred
-       FROM albums WHERE collection_id = ?`,
+         SUM(CASE WHEN albums.listened = 1 THEN 1 ELSE 0 END) AS listened,
+         SUM(CASE WHEN albums.starred = 1 THEN 1 ELSE 0 END) AS starred
+       FROM collection_items ci JOIN albums ON albums.id = ci.album_id
+       WHERE ci.collection_id = ?`,
     )
     .get(collectionId);
   const total = Number(row?.total ?? 0);
@@ -366,9 +536,9 @@ export function collectionPreview(collectionId: number): CollectionPreview {
   const db = getDb();
   const covers = db
     .query<{ image_url: string }, [number]>(
-      `SELECT image_url FROM albums
-       WHERE collection_id = ? AND image_url IS NOT NULL AND image_url != ''
-       ORDER BY rank ASC LIMIT 4`,
+      `SELECT albums.image_url FROM collection_items ci JOIN albums ON albums.id = ci.album_id
+       WHERE ci.collection_id = ? AND albums.image_url IS NOT NULL AND albums.image_url != ''
+       ORDER BY ci.rank ASC LIMIT 4`,
     )
     .all(collectionId)
     .map((r) => r.image_url);

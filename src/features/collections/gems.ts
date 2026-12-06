@@ -14,7 +14,7 @@
 // most popular top entries back in. The median split avoids both and is easy
 // to explain.
 
-import type { Album } from "./schema";
+import type { CollectionAlbum as Album } from "./schema";
 
 /** Prior weight, as a fraction of the chart's median vote count. */
 const PRIOR_FRACTION = 0.25;

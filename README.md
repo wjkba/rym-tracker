@@ -17,6 +17,7 @@
 - **Find things fast.** Search by artist, title, genre, year or list note. Sort by rank, rating, votes, year or artist, or try *Hidden gems*: well-rated albums with few votes first.
 - **Jump out to listen.** Each title links to RYM, and ▶ opens a YouTube search.
 - **Star albums** to come back to, across your whole library.
+- **Marks follow the album.** Tick an album in one chart and it's ticked in every chart and list that has it. Marks survive deleting a collection, so re-importing it brings them back.
 - **Stats.** Completion by decade, your top genres, and what you've listened to recently.
 - **Dark-first UI** with a light theme toggle. Works on a phone.
 
