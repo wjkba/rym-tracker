@@ -657,6 +657,13 @@ const CLIENT_JS = `
     toast("Can't reach the server. Is rym-tracker running?", { error: true });
     $$("[data-busy-label]").forEach(function (b) { b.disabled = false; if (b.dataset.label) b.textContent = b.dataset.label; });
   });
+  // Shift-, Ctrl- or Cmd-click on the listened button marks it without the date.
+  document.addEventListener("htmx:configRequest", function (e) {
+    var ev = e.detail.triggeringEvent;
+    if (!ev || !(ev.shiftKey || ev.ctrlKey || ev.metaKey)) return;
+    if (!e.detail.elt.classList.contains("check")) return;
+    e.detail.path += (e.detail.path.indexOf("?") === -1 ? "?" : "&") + "undated=1";
+  });
   document.addEventListener("htmx:load", function (e) {
     var el = e.detail.elt;
     if (el && el.classList && el.classList.contains("album") && el.hasAttribute("data-changed")) onAlbumChanged(el);
@@ -867,7 +874,11 @@ const CLIENT_JS = `
       return;
     }
     if (!current) return;
-    if (e.key === "x") { e.preventDefault(); var ck = $(".check", current); if (ck) ck.click(); }
+    if (e.key === "x" || e.key === "X") {
+      e.preventDefault();
+      var ck = $(".check", current);
+      if (ck) ck.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: e.shiftKey }));
+    }
     else if (e.key === "s") { e.preventDefault(); var st = $(".star-btn", current); if (st) st.click(); }
     else if (e.key === "o") { var a = $(".album-title", current); if (a) window.open(a.href, "_blank", "noopener"); }
   });

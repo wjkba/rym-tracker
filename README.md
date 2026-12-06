@@ -75,6 +75,7 @@ The app works out whether a file is a chart or a list from its contents. Each im
 | --- | --- |
 | <kbd>j</kbd> / <kbd>k</kbd> | Move down / up the list |
 | <kbd>x</kbd> | Mark as listened (again to undo) |
+| <kbd>Shift</kbd>+<kbd>x</kbd> | Mark as listened without recording the date (or Shift-click the button) |
 | <kbd>s</kbd> | Star |
 | <kbd>o</kbd> | Open on RateYourMusic |
 | <kbd>/</kbd> | Search |

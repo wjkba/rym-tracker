@@ -429,21 +429,22 @@ export function listAlbums(collectionId: number): CollectionAlbum[] {
     .all(collectionId);
 }
 
-export function toggleListened(albumId: number): Album | null {
-  return toggleFlag(albumId, "listened");
+/** `undated` marks an album as listened without recording when. */
+export function toggleListened(albumId: number, opts: { undated?: boolean } = {}): Album | null {
+  return toggleFlag(albumId, "listened", opts.undated ?? false);
 }
 
 export function toggleStarred(albumId: number): Album | null {
-  return toggleFlag(albumId, "starred");
+  return toggleFlag(albumId, "starred", false);
 }
 
-function toggleFlag(albumId: number, flag: "listened" | "starred"): Album | null {
+function toggleFlag(albumId: number, flag: "listened" | "starred", undated: boolean): Album | null {
   const db = getDb();
   const existing = db.query<Album, [number]>("SELECT * FROM albums WHERE id = ?").get(albumId);
   if (!existing) return null;
 
   const value: 0 | 1 = existing[flag] === 1 ? 0 : 1;
-  const at = value === 1 ? new Date().toISOString() : null;
+  const at = value === 1 && !undated ? new Date().toISOString() : null;
   // `flag` is one of two literals, never user input.
   db.prepare(`UPDATE albums SET ${flag} = ?, ${flag}_at = ? WHERE id = ?`).run(value, at, albumId);
 
@@ -500,7 +501,7 @@ export function listRecentlyListened(limit: number): AlbumInCollection[] {
   const db = getDb();
   return db
     .query<AlbumInCollection, [number]>(
-      `${IN_FIRST_COLLECTION} AND albums.listened = 1 ORDER BY albums.listened_at DESC LIMIT ?`,
+      `${IN_FIRST_COLLECTION} AND albums.listened_at IS NOT NULL ORDER BY albums.listened_at DESC LIMIT ?`,
     )
     .all(limit);
 }

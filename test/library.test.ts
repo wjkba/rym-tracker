@@ -10,6 +10,7 @@ import {
   deleteCollection,
   getDb,
   listAlbums,
+  listRecentlyListened,
   listStarred,
   toggleListened,
   toggleStarred,
@@ -42,6 +43,16 @@ describe("shared albums", () => {
     expect(collectionProgress(list.id)).toMatchObject({ total: 1, listened: 1 });
     expect(collectionProgress(chart.id)).toMatchObject({ total: 2, listened: 1 });
     expect(listStarred()).toHaveLength(1);
+  });
+
+  test("an undated mark counts as listened but stays out of recent listening", () => {
+    const chart = createCollection({ kind: "chart", title: "Top 1970s" });
+    addAlbums(chart.id, [row(1, "Can", "Tago Mago")]);
+    const album = toggleListened(listAlbums(chart.id)[0]!.id, { undated: true });
+
+    expect(album).toMatchObject({ listened: 1, listened_at: null });
+    expect(collectionProgress(chart.id)).toMatchObject({ listened: 1 });
+    expect(listRecentlyListened(10)).toHaveLength(0);
   });
 
   test("deleting a collection keeps marks, so a re-import brings them back", () => {

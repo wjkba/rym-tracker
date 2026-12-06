@@ -156,6 +156,7 @@ export function collectionDetail(opts: CollectionDetailOpts): string {
           <p class="kbd-hint" aria-hidden="true">
             <span><kbd>j</kbd> <kbd>k</kbd> move</span>
             <span><kbd>x</kbd> mark listened</span>
+            <span><kbd>⇧</kbd> <kbd>x</kbd> without the date</span>
             <span><kbd>s</kbd> star</span>
             <span><kbd>o</kbd> open on RYM</span>
             <span><kbd>/</kbd> search</span>
@@ -317,7 +318,7 @@ export function albumItem(album: Album, opts: AlbumItemOpts = {}): string {
 
   return `<li id="album-${album.id}" class="${classes}" data-search="${esc(searchText(album))}" data-title="“${esc(title)}”"${opts.changed ? ` data-changed="${opts.changed}"` : ""}${opts.hidden ? " hidden" : ""}>
     <button type="button" id="check-${album.id}" class="check" aria-pressed="${listened}"
-            aria-label="Listened: ${esc(isArtistEntry ? title : `${title} by ${artist}`)}" title="${listened ? "Mark as not listened" : "Mark as listened"} (x)"
+            aria-label="Listened: ${esc(isArtistEntry ? title : `${title} by ${artist}`)}" title="${listened ? "Mark as not listened (x)" : "Mark as listened (x). Shift-click or Shift+X: without the date"}"
             hx-patch="${base}${query}" hx-target="#album-${album.id}" hx-swap="outerHTML">${icon("check")}</button>
     <span class="album-rank">${album.rank}</span>
     ${cover}

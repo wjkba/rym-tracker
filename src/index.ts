@@ -229,8 +229,11 @@ for (const { segment } of Object.values(KINDS)) {
 // the progress card and filter counters in sync. `?ctx=starred` renders the
 // /starred variant of the row (no progress card on that page); `?plain=1`
 // renders the row without genre and rating columns, as lists show it.
+// `?undated=1` marks as listened without recording the date (Shift-click).
 
-app.patch("/albums/:albumId", (c) => toggleResponse(c, toggleListened, "listened"));
+app.patch("/albums/:albumId", (c) =>
+  toggleResponse(c, (id) => toggleListened(id, { undated: c.req.query("undated") === "1" }), "listened"),
+);
 app.patch("/albums/:albumId/star", (c) => toggleResponse(c, toggleStarred, "starred"));
 
 function toggleResponse(
